@@ -22,3 +22,10 @@ Current state and plan: `PROJECT_STATUS.md`, `docs/IMPLEMENTATION_PLAN.md`.
 - `npm run typecheck`
 - `npx expo export --platform web` — web build check
 - `npm run web` — dev server
+
+## Commands (backend in `server/`)
+
+- `cd server && docker compose up -d --build` — PostgreSQL, Redis, migrations, API, worker (needs `server/.env` from `.env.example`)
+- `npm test` — unit + API integration tests (need `DATABASE_URL`, `REDIS_URL`, migrations applied)
+- `npm run typecheck`, `npm run build`
+- Schema change: `npx prisma migrate dev --name <change>`; never edit an applied migration

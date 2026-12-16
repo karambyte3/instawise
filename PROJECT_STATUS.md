@@ -1,6 +1,6 @@
 # InstaWise — Project status
 
-**Updated:** 16 December 2026 (Phase 0 audit for SPECS v0.4)
+**Updated:** 16 December 2026 (Phase 0 audit; Phase 1 backend foundation)
 **Specification:** `docs/SPECS.md` v0.4 (replaces v0.3). Plan: `docs/IMPLEMENTATION_PLAN.md`.
 **Scope of this update:** analysis and documentation only. No application code, dependencies or configuration were changed.
 
@@ -121,6 +121,47 @@ Backend (NestJS, Prisma/PostgreSQL, Redis/BullMQ, R2, Swagger, Docker), Instagra
 
 Sources: Meta developer docs — IG User Media reference, Content Publishing, App Review for Instagram API (read through the web on 16 Dec 2026).
 
-## 7. Next steps
+## 7. Phase 1 — backend foundation (16 Dec 2026)
 
-See `docs/IMPLEMENTATION_PLAN.md`. Waiting for Stefan's approval of the plan and answers to the open questions in `docs/SPECS.md` §19 before any code change.
+Plan approved by Stefan on 16 Dec; decisions recorded in `docs/SPECS.md` §19.3.
+
+**Built** (`server/`, see `server/README.md`):
+
+- NestJS 12 (ESM) modular monolith: Health, Auth, Users, Profiles, Planner, plus empty Instagram, Media, Publishing, Notifications modules. API (`dist/main.js`) and worker (`dist/worker.js`, BullMQ, no publishing yet) from one codebase.
+- Prisma 7 schema v1 for the v0.4 domain model (User, Session, InstagramConnection, Profile, MediaAsset, Post with `revision`, GridVariant, Highlight, PublishAttempt, Notification, PushSubscription, OutboxEvent) and first migration. New status enum draft / scheduled / publishing / published / failed / removed; match ambiguity is a separate `matchState`.
+- Config validation with zod (fails fast, never prints values; refuses dev login and insecure cookies in production).
+- Sessions: random token in an HttpOnly, SameSite=Lax cookie, only its SHA-256 stored; new token on every login; logout revokes; CSRF token required in a header on mutating requests.
+- Ownership: every query scoped by the session user; another user's post returns 404. `PATCH /posts/:id` uses optimistic concurrency (`revision`) and refuses posts that are publishing.
+- Dev fixture login (OQ-21): `POST /auth/dev-login`, only with `DEV_LOGIN_ENABLED=true`, never in production.
+- Token encryption helper: AES-256-GCM, key ID per ciphertext for rotation, associated data binds a token to its connection.
+- Swagger UI at `/docs` outside production; health at `/health` and `/health/live`.
+- Docker Compose (PostgreSQL 16, Redis 7, migrations, API, worker; ports bound to localhost) and a multi-stage Dockerfile.
+- GitHub Actions CI: app (tests, typecheck, web export) and server (migrations, schema/migration drift check, typecheck, build, tests with PostgreSQL and Redis services, Docker build).
+
+**App changes (configuration only):** root `tsconfig.json` excludes `server/`; `metro.config.js` blocks `server/` from the bundler. No app source changed.
+
+**Tests run (cloud container, Node 22.23):**
+
+| Check | Result |
+|---|---|
+| Server `npm test` (unit + API integration against PostgreSQL 16 and Redis 7) | 19/19 pass |
+| Server typecheck and build | OK |
+| `prisma migrate diff` schema vs. migrated DB | no difference |
+| `docker compose up` | postgres, redis healthy; migrations applied; API healthy (`/health` up); worker ready; dev login works |
+| App `npm test` / typecheck / web export | 26/26, OK, OK |
+
+Integration tests cover: 401 without session or with a forged cookie; users see only their own profile and posts; another user's post is 404 for read and write; CSRF missing or from another session is 403; stale revision is 409; unknown fields and `ownerId` injection are 400; logout revokes only that session; dev login refused when disabled.
+
+**Not done / deferred:**
+
+- Workspace package for shared domain code (plan task 9): deferred until the backend first needs `src/domain/*` (Phase 3), to avoid touching Metro resolution now.
+- CI has not run on GitHub yet; it runs on this PR.
+- Docker build in this cloud container needed a proxy CA workaround (local only, not committed); on a normal machine and in CI the plain Dockerfile is used.
+- Session cleanup job, rate limiting, account deletion: Phase 3/5.
+
+## 8. Next steps
+
+Phase 2 needs from Stefan: a Meta app with Instagram Login, a Creator/Business test account, and a domain decision (OQ-22) for the OAuth redirect. Phase 3 frontend work can start in parallel against the dev fixture login.
+
+
+Details per phase: `docs/IMPLEMENTATION_PLAN.md`.
