@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,6 +10,7 @@ import { ProfileHeader } from '@/components/profile/ProfileHeader';
 import { ProfileTabs, type ProfileTab } from '@/components/profile/ProfileTabs';
 import { ProfileTopBar } from '@/components/profile/ProfileTopBar';
 import { orderProfileGrid, orderReelsTab } from '@/domain/grid';
+import type { Post } from '@/domain/types';
 import { usePlannerStore } from '@/store/plannerStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -31,10 +33,12 @@ export default function ProfileScreen() {
   const gridPosts = useMemo(() => orderProfileGrid(posts, variant), [posts, variant]);
   const reelPosts = useMemo(() => orderReelsTab(posts, variant), [posts, variant]);
 
+  const openPost = (post: Post) => router.push({ pathname: '/post/[id]', params: { id: post.id } });
+
   return (
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={[styles.column, { width }]}>
-        <ProfileTopBar username={profile.username} />
+        <ProfileTopBar username={profile.username} onNewPost={() => router.push('/post/edit')} />
         <ScrollView showsVerticalScrollIndicator={false}>
           <ProfileHeader
             profile={profile}
@@ -45,11 +49,17 @@ export default function ProfileScreen() {
           </View>
           <ProfileTabs active={tab} onChange={setTab} />
           {tab === 'posts' ? (
-            <PostGrid posts={gridPosts} assets={assets} pinnedIds={variant.pinnedPostIds} width={width} />
+            <PostGrid
+              posts={gridPosts}
+              assets={assets}
+              pinnedIds={variant.pinnedPostIds}
+              width={width}
+              onPressPost={openPost}
+            />
           ) : null}
           {tab === 'reels' ? (
             reelPosts.length > 0 ? (
-              <PostGrid posts={reelPosts} assets={assets} pinnedIds={[]} width={width} />
+              <PostGrid posts={reelPosts} assets={assets} pinnedIds={[]} width={width} onPressPost={openPost} />
             ) : (
               <EmptyTab icon="play-box-outline" title="No reels yet" />
             )

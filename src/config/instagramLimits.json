@@ -1,0 +1,15 @@
+{
+  "_comment": "Instagram limits the app enforces (SPECS §5, OQ-10). Values are best known as of Dec 2026 and must be verified in PoC step 1; update here when Instagram changes them.",
+  "verified": false,
+  "carouselMaxItems": 20,
+  "reelMinDurationSec": 3,
+  "reelMaxDurationSec": 180,
+  "carouselVideoMaxDurationSec": 60,
+  "captionMaxLength": 2200,
+  "hashtagsMax": 30,
+  "imageMimeTypes": ["image/jpeg", "image/png", "image/heic", "image/heif"],
+  "videoMimeTypes": ["video/mp4", "video/quicktime"],
+  "feedAspects": ["4:5", "1:1", "1.91:1", "3:4"],
+  "photoGridCropAdjustable": true,
+  "lowStorageMarginBytes": 524288000
+}

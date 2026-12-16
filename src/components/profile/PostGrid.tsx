@@ -1,9 +1,11 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
+import { CroppedImage } from '@/components/media/CroppedImage';
+import { gridThumbnailRect } from '@/domain/crop';
 import { thumbnailAssetId } from '@/domain/grid';
 import type { MediaAsset, Post } from '@/domain/types';
+import { stillSource } from '@/media/resolveSource';
 import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
 import { grid, radius, spacing } from '@/theme/tokens';
@@ -49,10 +51,11 @@ interface PostGridProps {
   assets: Record<string, MediaAsset>;
   pinnedIds: string[];
   width: number;
+  onPressPost?: (post: Post) => void;
 }
 
 /** Three-column grid with 3:4 center-cropped thumbnails (SPECS §3). */
-export function PostGrid({ posts, assets, pinnedIds, width }: PostGridProps) {
+export function PostGrid({ posts, assets, pinnedIds, width, onPressPost }: PostGridProps) {
   const { colors } = useTheme();
   const cellWidth = (width - grid.gap * (grid.columns - 1)) / grid.columns;
   const cellHeight = cellWidth / grid.cellAspectRatio;
@@ -62,21 +65,22 @@ export function PostGrid({ posts, assets, pinnedIds, width }: PostGridProps) {
     <View style={[styles.grid, { gap: grid.gap }]}>
       {posts.map((post) => {
         const asset = assets[thumbnailAssetId(post) ?? ''];
-        const crop = post.gridCrop;
         return (
-          <View
+          <Pressable
             key={post.id}
+            onPress={onPressPost ? () => onPressPost(post) : undefined}
+            accessibilityRole="button"
+            accessibilityLabel={post.origin === 'planned' ? 'Planned post' : 'Post'}
             style={{ width: cellWidth, height: cellHeight, backgroundColor: colors.gridPlaceholder }}
           >
-            <Image
-              source={asset?.source}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              contentPosition={
-                crop ? { left: `${crop.focusX * 100}%`, top: `${crop.focusY * 100}%` } : 'center'
-              }
-              transition={0}
-            />
+            {asset ? (
+              <CroppedImage
+                source={stillSource(asset)}
+                rect={gridThumbnailRect(post, asset)}
+                width={cellWidth}
+                height={cellHeight}
+              />
+            ) : null}
             <View style={styles.badge}>
               <TypeBadge post={post} pinned={pinned.has(post.id)} color={colors.onMedia} />
             </View>
@@ -92,7 +96,7 @@ export function PostGrid({ posts, assets, pinnedIds, width }: PostGridProps) {
                 </AppText>
               </View>
             ) : null}
-          </View>
+          </Pressable>
         );
       })}
     </View>

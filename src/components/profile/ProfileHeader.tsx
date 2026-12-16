@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { MediaAsset, Profile } from '@/domain/types';
+import { imageSource, stillSource } from '@/media/resolveSource';
 import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -32,7 +33,7 @@ export function ProfileHeader({ profile, avatar }: { profile: Profile; avatar?: 
     <View style={styles.container}>
       <View style={styles.infoRow}>
         <Image
-          source={avatar?.source}
+          source={imageSource(stillSource(avatar))}
           style={[styles.avatar, { backgroundColor: colors.backgroundSubtler }]}
           contentFit="cover"
         />

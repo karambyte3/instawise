@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { orderProfileGrid, orderReelsTab, thumbnailAssetId } from './grid.ts';
+import { orderProfileGrid, orderReelsTab, thumbnailAssetId, variantAfterSave } from './grid.ts';
 import type { GridVariant, Post } from './types';
 
 const variant = (v: Partial<GridVariant> = {}): GridVariant => ({
@@ -84,4 +84,18 @@ test('Reels tab includes non-feed Reels; thumbnails use first slide or cover', (
   assert.deepEqual(ids(orderReelsTab([reel, carousel], variant())), ['r']);
   assert.equal(thumbnailAssetId(reel), 'cov');
   assert.equal(thumbnailAssetId(carousel), 's1');
+});
+
+test('saving planned posts keeps the unscheduled order and pins consistent', () => {
+  const v = variant({ unscheduledOrder: ['a'], pinnedPostIds: ['b'] });
+  const draftB = planned('b');
+  const v1 = variantAfterSave(v, draftB);
+  assert.deepEqual(v1.unscheduledOrder, ['b', 'a']);
+  assert.deepEqual(variantAfterSave(v1, draftB).unscheduledOrder, ['b', 'a']);
+  const scheduledB = planned('b', '2026-12-20T17:00:00Z');
+  assert.deepEqual(variantAfterSave(v1, scheduledB).unscheduledOrder, ['a']);
+  const removedB = { ...draftB, status: 'removed' as const };
+  const v2 = variantAfterSave(v1, removedB);
+  assert.deepEqual(v2.unscheduledOrder, ['a']);
+  assert.deepEqual(v2.pinnedPostIds, []);
 });
