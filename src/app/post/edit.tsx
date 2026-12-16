@@ -29,7 +29,15 @@ import {
   GRID_ASPECT,
   regionSize,
 } from '@/domain/crop';
-import { buildPost, deriveKind, draftFromPost, validateDraft, type InstagramLimits, type PostDraft } from '@/domain/draft';
+import {
+  buildPost,
+  deriveKind,
+  draftFromPost,
+  publishIssues,
+  validateDraft,
+  type InstagramLimits,
+  type PostDraft,
+} from '@/domain/draft';
 import { orderProfileGrid, variantAfterSave } from '@/domain/grid';
 import type { CropRect, FeedAspect, MediaAsset, Post } from '@/domain/types';
 import { newId } from '@/lib/id';
@@ -110,7 +118,10 @@ export default function EditPostScreen() {
     [storeAssets, sessionAssets],
   );
   const kind = deriveKind(draft.mediaIds, assets);
-  const errors = validateDraft(draft, assets, limits);
+  const errors = validateDraft(draft, assets, limits, Date.now());
+  const issues = publishIssues(draft, assets, limits);
+  // Errors already list blocking issues for dated posts; undated posts show them as notes.
+  const previewNotes = [...(draft.schedule ? [] : issues.blocking), ...issues.previewOnly];
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const selectedId = draft.mediaIds[Math.min(selected, draft.mediaIds.length - 1)];
   const selectedAsset = selectedId ? assets[selectedId] : undefined;
@@ -379,7 +390,12 @@ export default function EditPostScreen() {
             <Section title="Feed crop" hint={draft.mediaIds.length > 1 ? 'All slides use the first slide’s aspect ratio.' : undefined}>
               <View style={styles.chips}>
                 {limits.feedAspects.map((a) => (
-                  <Chip key={a} label={a} active={a === draft.feedAspect} onPress={() => setAspect(a)} />
+                  <Chip
+                    key={a}
+                    label={limits.publishableFeedAspects.includes(a) ? a : `${a} · preview`}
+                    active={a === draft.feedAspect}
+                    onPress={() => setAspect(a)}
+                  />
                 ))}
               </View>
               <CropEditor
@@ -432,7 +448,9 @@ export default function EditPostScreen() {
                 gridAdjustable
                   ? kind === 'reel'
                     ? 'Position of the cover in the profile grid.'
-                    : 'Position inside the feed crop. Default: centre.'
+                    : limits.photoGridCropPublishable
+                      ? 'Position inside the feed crop. Default: centre.'
+                      : 'Preview only: Instagram centres photo thumbnails when publishing. Default: centre.'
                   : 'Instagram centres photo thumbnails; position is locked.'
               }
             >
@@ -485,6 +503,11 @@ export default function EditPostScreen() {
           </Section>
           <ScheduleField value={draft.schedule} onChange={(schedule) => update({ schedule })} />
 
+          {previewNotes.map((n) => (
+            <AppText key={n} variant="footnote" color="textSubtle">
+              {n}
+            </AppText>
+          ))}
           {notices.map((n) => (
             <AppText key={n} variant="footnote" color="textSubtle">
               {n}

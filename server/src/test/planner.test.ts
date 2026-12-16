@@ -113,6 +113,22 @@ describe('planner and media API', () => {
     assert.equal((await api.call('/posts', { as: alice, method: 'POST', json: badTz })).status, 400);
     const badDate = { mediaIds: [pending], schedule: { at: 'tomorrow', timezone: 'Europe/Sofia' } };
     assert.equal((await api.call('/posts', { as: alice, method: 'POST', json: badDate })).status, 400);
+    const past = { mediaIds: [pending], schedule: { at: '2020-01-10T17:00:00Z', timezone: 'Europe/Sofia' } };
+    assert.equal((await api.call('/posts', { as: alice, method: 'POST', json: past })).status, 422);
+
+    // Preview-only content (OQ-11, OQ-12) can be planned without a date but not scheduled.
+    const future = { at: '2027-01-10T17:00:00Z', timezone: 'Europe/Sofia' };
+    const threeFour = { mediaIds: [pending], feedCrop: { aspect: '3:4', rects: {} } };
+    assert.equal((await api.call('/posts', { as: alice, method: 'POST', json: { ...threeFour, schedule: future } })).status, 422);
+    assert.equal((await api.call('/posts', { as: alice, method: 'POST', json: threeFour })).status, 201);
+    const eleven: string[] = [];
+    for (let i = 0; i < 11; i++) {
+      const id = await upload(alice);
+      await api.json(`/media/${id}/complete`, { as: alice, method: 'POST' });
+      eleven.push(id);
+    }
+    assert.equal((await api.call('/posts', { as: alice, method: 'POST', json: { mediaIds: eleven, schedule: future } })).status, 422);
+    assert.equal((await api.call('/posts', { as: alice, method: 'POST', json: { mediaIds: eleven } })).status, 201);
   });
 
   test('imported posts cannot be edited; publishing posts are locked', async () => {

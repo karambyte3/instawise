@@ -15,6 +15,11 @@ const EDITABLE = ['draft', 'scheduled', 'failed'] as const;
  * Planner use cases. Every method takes the session's ownerId and scopes every read and
  * write by it (SPECS §15). Records of other users behave as if they did not exist.
  */
+/** Publishing limits from the Instagram API docs (OQ-11, OQ-12); kept in step with src/config/instagramLimits.json. */
+const PUBLISH_CAROUSEL_MAX = 10;
+/** Clock skew allowed between browser and server when checking that a date is in the future. */
+const SCHEDULE_GRACE_MS = 60_000;
+
 @Injectable()
 export class PlannerService {
   constructor(
@@ -196,6 +201,18 @@ export class PlannerService {
     if (c.coverAssetId && kind !== 'reel') throw new UnprocessableEntityException('Only Reels have a cover');
     if (c.feedCrop && Object.keys(c.feedCrop.rects).some((id) => !c.mediaIds.includes(id))) {
       throw new UnprocessableEntityException('Crop for media not in the post');
+    }
+    if (c.schedule) {
+      // A date means automatic publishing (OQ-20); preview-only content cannot be scheduled.
+      if (kind !== 'reel' && c.feedCrop?.aspect === '3:4') {
+        throw new UnprocessableEntityException('3:4 posts are preview only and cannot be scheduled');
+      }
+      if (kind === 'carousel' && c.mediaIds.length > PUBLISH_CAROUSEL_MAX) {
+        throw new UnprocessableEntityException(`Carousels over ${PUBLISH_CAROUSEL_MAX} items cannot be scheduled`);
+      }
+      if (new Date(c.schedule.at).getTime() < Date.now() - SCHEDULE_GRACE_MS) {
+        throw new UnprocessableEntityException('Scheduled time is in the past');
+      }
     }
     return kind;
   }
