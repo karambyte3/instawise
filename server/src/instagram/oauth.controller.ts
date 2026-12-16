@@ -110,7 +110,8 @@ export class OAuthController {
   }
 
   private stateCookie() {
-    return { httpOnly: true, secure: this.config.cookieSecure, sameSite: 'lax' as const, path: '/auth/instagram' };
+    // Path "/": behind a gateway the public path may carry a prefix (e.g. /api).
+    return { httpOnly: true, secure: this.config.cookieSecure, sameSite: 'lax' as const, path: '/' };
   }
 
   /** Back to the PWA; `login` carries a short reason code only, never a token. */

@@ -228,6 +228,6 @@ Meta facts and the real-account checklist: `docs/META_API_NOTES.md`.
 
 ### 10.3 Needed for the real-account check
 
-- The API reachable over HTTPS at the redirect URI registered in Meta, with `server/.env` holding the app ID/secret (Stefan enters them on the server himself), and the PWA served from the app origin.
+- Decided 16 Dec (Stefan): first check from his PC through a temporary tunnel, steps in `docs/POC_LOCAL.md` (gateway `server/scripts/poc-gateway.mjs` serves the PWA and `/api` on one origin). Stefan enters the app ID/secret in `server/.env` himself.
 - Then: log in with the tester account, run the checklist in `docs/META_API_NOTES.md`, and only with Stefan's explicit OK per post, the publishing probes (Phase 2 task 5).
 - Not done yet: data deletion callback (Phase 6), imported videos are not copied (only their cover), deleted Instagram posts are not yet removed from the grid on re-sync, imports stop at `INSTAGRAM_IMPORT_LIMIT`.
