@@ -34,3 +34,36 @@ export function sniffMatches(mimeType: string, head: Uint8Array): boolean {
       return false;
   }
 }
+
+/**
+ * Pixel size of a JPEG or PNG from its header (no decoding). Used for images imported from
+ * Instagram, whose API does not return dimensions. Null if the header is not understood.
+ */
+export function imageSize(bytes: Uint8Array): { width: number; height: number; mimeType: 'image/jpeg' | 'image/png' } | null {
+  if (sniffMatches('image/png', bytes) && bytes.length >= 24) {
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return { width: v.getUint32(16), height: v.getUint32(20), mimeType: 'image/png' };
+  }
+  if (!sniffMatches('image/jpeg', bytes)) return null;
+  let i = 2;
+  while (i + 9 < bytes.length) {
+    if (bytes[i] !== 0xff) {
+      i++;
+      continue;
+    }
+    const marker = bytes[i + 1]!;
+    if (marker === 0xff) {
+      i++;
+      continue;
+    }
+    const length = (bytes[i + 2]! << 8) | bytes[i + 3]!;
+    // SOF0–SOF15 except DHT (C4), JPG (C8) and DAC (CC) carry the frame size.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      const height = (bytes[i + 5]! << 8) | bytes[i + 6]!;
+      const width = (bytes[i + 7]! << 8) | bytes[i + 8]!;
+      return width > 0 && height > 0 ? { width, height, mimeType: 'image/jpeg' } : null;
+    }
+    i += 2 + length;
+  }
+  return null;
+}

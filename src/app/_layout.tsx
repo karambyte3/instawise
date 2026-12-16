@@ -6,7 +6,8 @@ import { useEffect } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { LoginScreen } from '@/components/auth/LoginScreen';
+import { LoginScreen, takeLoginResult } from '@/components/auth/LoginScreen';
+import { notify } from '@/components/common/dialogs';
 import { Button } from '@/components/common/Button';
 import { ConnectionBanner } from '@/components/common/ConnectionBanner';
 import { registerServiceWorker } from '@/pwa/registerServiceWorker';
@@ -43,6 +44,14 @@ export default function RootLayout() {
   useEffect(() => {
     if (ready) SplashScreen.hideAsync();
   }, [ready]);
+
+  // A failed reconnect while signed in comes back as ?login=… (signed-out users see it on the login screen).
+  useEffect(() => {
+    if (ready && auth === 'signedIn') {
+      const result = takeLoginResult();
+      if (result) notify('Instagram', result);
+    }
+  }, [ready, auth]);
 
   if (!ready) return null;
 

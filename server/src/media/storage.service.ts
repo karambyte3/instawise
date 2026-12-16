@@ -91,6 +91,11 @@ export class StorageService implements OnModuleInit {
     return r.Body ? await r.Body.transformToByteArray() : new Uint8Array();
   }
 
+  /** Server-side write (imported media cache). */
+  async put(key: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    await this.s3.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: bytes, ContentType: contentType }));
+  }
+
   async delete(key: string): Promise<void> {
     await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }

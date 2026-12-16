@@ -7,6 +7,8 @@ import type { AppConfig } from '../config/env.js';
 export const REDIS = Symbol('REDIS');
 /** Queue names. Redis is queue infrastructure only; PostgreSQL holds the record (SPECS §10). */
 export const PUBLISHING_QUEUE = 'publishing';
+/** Instagram import and token refresh jobs (Phase 2). */
+export const INSTAGRAM_QUEUE = 'instagram';
 
 @Global()
 @Module({

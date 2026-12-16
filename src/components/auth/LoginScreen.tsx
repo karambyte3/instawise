@@ -1,18 +1,45 @@
-import { useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Linking, Platform, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/common/Button';
-import { DEV_LOGIN } from '@/config/api';
+import { DEV_LOGIN, INSTAGRAM_LOGIN_URL } from '@/config/api';
 import brand from '@/config/brand.json';
 import { usePlannerStore } from '@/store/plannerStore';
 import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 
+/** Reasons the API sends back in `?login=` after Instagram Login (server/src/instagram/oauth.controller.ts). */
+const LOGIN_MESSAGES: Record<string, string> = {
+  cancelled: 'Sign-in was cancelled.',
+  personal_account:
+    'This is a personal Instagram account. Switch it to a Creator or Business account in the Instagram app, then try again.',
+  invalid_state: 'The sign-in link expired. Please try again.',
+  not_configured: 'Instagram sign-in is not set up on this server yet.',
+  error: 'Instagram sign-in did not work. Please try again.',
+};
+
+/** Reads and clears `?login=` from the address bar (web), so a reload does not repeat it. */
+export function takeLoginResult(): string | null {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  const url = new URL(window.location.href);
+  const reason = url.searchParams.get('login');
+  if (!reason) return null;
+  url.searchParams.delete('login');
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  return LOGIN_MESSAGES[reason] ?? LOGIN_MESSAGES.error!;
+}
+
+/** Full-page redirect to Instagram Login (also used to reconnect). */
+export function startInstagramLogin() {
+  if (Platform.OS === 'web') window.location.assign(INSTAGRAM_LOGIN_URL);
+  else void Linking.openURL(INSTAGRAM_LOGIN_URL);
+}
+
 /**
- * Sign-in (SPECS §1: Instagram login is mandatory). Instagram OAuth arrives in Phase 2; until
- * then only the development fixture login works, and only in builds that enable it (OQ-21).
+ * Sign-in (SPECS §1: Instagram login is mandatory; Creator or Business accounts only). The
+ * development fixture login appears only in builds that enable it (OQ-21).
  */
 export function LoginScreen() {
   const { colors } = useTheme();
@@ -21,6 +48,11 @@ export function LoginScreen() {
   const [fixture, setFixture] = useState('demo');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [redirecting, setRedirecting] = useState(false);
+  useEffect(() => {
+    const result = takeLoginResult();
+    if (result) setError(result);
+  }, []);
 
   const signInDev = async () => {
     setBusy(true);
@@ -44,9 +76,18 @@ export function LoginScreen() {
           Plan your grid, then publish on time.
         </AppText>
 
-        <Button label="Continue with Instagram" primary disabled accessibilityHint="Not available yet" />
+        <Button
+          label="Continue with Instagram"
+          primary
+          busy={redirecting}
+          onPress={() => {
+            setRedirecting(true);
+            startInstagramLogin();
+          }}
+          accessibilityHint="Opens Instagram to sign in"
+        />
         <AppText variant="footnote" color="textSubtle" style={styles.center}>
-          Instagram sign-in is not available yet. A Creator or Business account will be required.
+          Requires an Instagram Creator or Business account. Your password is entered on Instagram, never here.
         </AppText>
 
         {DEV_LOGIN ? (

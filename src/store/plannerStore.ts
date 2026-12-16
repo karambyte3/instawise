@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 import { ApiError, setCsrfToken, setUnauthorizedHandler } from '@/api/client';
-import { plannerApi, postContent, type PlannerSnapshot } from '@/api/planner';
+import { plannerApi, postContent, type ConnectionState, type PlannerSnapshot } from '@/api/planner';
 import type { GridVariant, Highlight, MediaAsset, Post, Profile } from '@/domain/types';
 import type { ReorderPlan } from '@/domain/grid';
 import { deleteUnusedMedia } from '@/media/mediaLibrary';
@@ -25,6 +25,7 @@ interface PlannerState {
   posts: Post[];
   assets: Record<string, MediaAsset>;
   gridVariant: GridVariant;
+  connection: ConnectionState;
 
   /** Restores the session from the cookie, then loads data. */
   init: () => Promise<void>;
@@ -44,6 +45,10 @@ interface PlannerState {
   markPublished: (postId: string) => Promise<void>;
   replaceHighlights: (items: { id?: string; title: string; coverAssetId: string | null }[]) => Promise<void>;
   updateProfileFields: (fields: { category?: string; links?: Profile['links'] }) => Promise<void>;
+  /** Re-import from Instagram in the background, then reload. */
+  syncInstagram: () => Promise<void>;
+  /** Removes the Instagram token (SPECS §9); plans stay. */
+  disconnectInstagram: () => Promise<void>;
   /** Deletes media uploaded in an editor session that was cancelled. */
   discardUnsavedAssets: (assets: MediaAsset[]) => void;
 }
@@ -80,6 +85,7 @@ const EMPTY = {
   posts: [],
   assets: {},
   gridVariant: EMPTY_VARIANT,
+  connection: 'none' as ConnectionState,
 };
 
 const byId = (assets: MediaAsset[]) => Object.fromEntries(assets.map((a) => [a.id, a]));
@@ -95,6 +101,7 @@ function applySnapshot(s: PlannerSnapshot) {
     posts: s.posts,
     assets: byId(s.assets),
     gridVariant: s.gridVariant,
+    connection: s.connection?.state ?? 'none',
   };
 }
 
@@ -235,6 +242,20 @@ export const usePlannerStore = create<PlannerState>((set, get) => {
 
     updateProfileFields: async (fields) => {
       await mutate(() => plannerApi.updateProfileFields(fields));
+    },
+
+    syncInstagram: async () => {
+      await plannerApi.syncInstagram();
+      // The import runs in the worker; reload a few times while it finishes.
+      for (const delay of [3000, 8000, 20000]) {
+        await new Promise((r) => setTimeout(r, delay));
+        await get().refresh();
+        if (get().profile.syncState === 'ok' || get().profile.syncState === 'failed') break;
+      }
+    },
+
+    disconnectInstagram: async () => {
+      await mutate(() => plannerApi.disconnectInstagram());
     },
 
     discardUnsavedAssets: (assets) => {

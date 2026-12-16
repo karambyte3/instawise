@@ -12,10 +12,11 @@ PostgreSQL (Prisma) is the authoritative store; Redis/BullMQ is queue infrastruc
 | Users | `GET /me` |
 | Profiles | `GET /profile` (one profile per user) |
 | Planner | `GET /posts`, `GET /posts/:id`, `PATCH /posts/:id` (text fields, revision check) |
-| Instagram, Media, Publishing, Notifications | Empty shells (Phases 2–4) |
+| Instagram | Instagram Login (OAuth), encrypted tokens, refresh, import (Phase 2) |
+| Publishing, Notifications | Empty shells (Phase 4) |
 
 Every user-owned query is scoped by the session's user ID; another user's record returns 404.
-Instagram tokens will be stored with AES-256-GCM (`src/crypto/token-cipher.ts`), keys from the environment.
+Instagram tokens are stored with AES-256-GCM (`src/crypto/token-cipher.ts`), keys from the environment.
 
 ## Local development
 

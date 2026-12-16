@@ -5,3 +5,6 @@
  */
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 export const DEV_LOGIN = process.env.EXPO_PUBLIC_DEV_LOGIN === 'true';
+
+/** Starts Instagram Login on the API host; it redirects back to the app (SPECS §8). */
+export const INSTAGRAM_LOGIN_URL = `${API_URL}/auth/instagram/start`;

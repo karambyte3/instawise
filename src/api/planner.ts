@@ -10,8 +10,12 @@ export interface PlannerSnapshot {
   posts: Post[];
   assets: MediaAsset[];
   gridVariant: GridVariant;
+  connection: { state: ConnectionState };
   serverTime: string;
 }
+
+/** Instagram connection (SPECS §8, §9). `none` = development demo account. */
+export type ConnectionState = 'none' | 'connected' | 'needs_reconnect' | 'disconnected';
 
 export interface PostContent {
   mediaIds: string[];
@@ -75,6 +79,9 @@ export const plannerApi = {
     api<Highlight[]>('/highlights', { method: 'PUT', json: { items } }),
   updateProfileFields: (fields: { category?: string; links?: Profile['links'] }) =>
     api<Profile>('/profile', { method: 'PATCH', json: fields }),
+
+  syncInstagram: () => api<{ queued: boolean }>('/instagram/sync', { method: 'POST' }),
+  disconnectInstagram: () => api<void>('/instagram/disconnect', { method: 'POST' }),
 
   createUpload: (body: {
     kind: 'image' | 'video';

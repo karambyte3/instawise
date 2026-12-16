@@ -5,8 +5,9 @@ import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { startInstagramLogin } from '@/components/auth/LoginScreen';
 import { Button } from '@/components/common/Button';
-import { notify } from '@/components/common/dialogs';
+import { confirmAction, notify } from '@/components/common/dialogs';
 import { isSimulated, restoreOriginalOrder } from '@/domain/grid';
 import type { ProfileLink } from '@/domain/types';
 import { useInstallState } from '@/pwa/install';
@@ -28,13 +29,36 @@ export default function SettingsScreen() {
   const logout = usePlannerStore((s) => s.logout);
   const refresh = usePlannerStore((s) => s.refresh);
   const updateGrid = usePlannerStore((s) => s.updateGrid);
+  const connection = usePlannerStore((s) => s.connection);
+  const syncInstagram = usePlannerStore((s) => s.syncInstagram);
+  const disconnectInstagram = usePlannerStore((s) => s.disconnectInstagram);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Connected accounts re-import from Instagram; the demo account only reloads (SPECS §9).
   const doRefresh = async () => {
     setRefreshing(true);
-    await refresh();
-    setRefreshing(false);
+    try {
+      if (connection === 'connected') await syncInstagram();
+      else await refresh();
+    } catch (e) {
+      notify('Could not refresh', errorText(e));
+    } finally {
+      setRefreshing(false);
+    }
   };
+  const connectionText: Record<typeof connection, string> = {
+    none: 'Demo account (development only)',
+    connected: 'Connected to Instagram',
+    needs_reconnect: 'Instagram access expired: reconnect to keep publishing',
+    disconnected: 'Disconnected from Instagram: scheduled posts will not publish',
+  };
+  const disconnect = () =>
+    confirmAction(
+      'Disconnect Instagram?',
+      'The app forgets its access to your account, so scheduled posts will not publish. Your plans and media stay. Logging out is different: it only ends this session.',
+      'Disconnect',
+      () => disconnectInstagram().catch((e) => notify('Could not disconnect', errorText(e))),
+    );
 
   return (
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -51,13 +75,24 @@ export default function SettingsScreen() {
         <ScrollView contentContainerStyle={styles.body}>
           <Section title="ACCOUNT">
             <AppText variant="bodyStrong">@{profile.username}</AppText>
-            <AppText color="textSubtle">
-              {profile.instagramAccountId ? 'Connected to Instagram' : 'Demo account (development only)'}
+            <AppText color={connection === 'connected' || connection === 'none' ? 'textSubtle' : 'notification'}>
+              {connectionText[connection]}
             </AppText>
-            <Button label={refreshing ? 'Refreshing…' : 'Refresh'} busy={refreshing} onPress={doRefresh} />
-            <AppText variant="footnote" color="textSubtle">
-              Reconnect and disconnect arrive with Instagram sign-in.
-            </AppText>
+            {profile.lastSyncedAt ? (
+              <AppText variant="footnote" color="textSubtle">
+                Last imported {new Date(profile.lastSyncedAt).toLocaleString()}
+                {profile.syncState === 'failed' ? ' (last import failed)' : ''}
+              </AppText>
+            ) : null}
+            <Button
+              label={refreshing ? 'Refreshing…' : connection === 'connected' ? 'Refresh from Instagram' : 'Refresh'}
+              busy={refreshing}
+              onPress={doRefresh}
+            />
+            {connection === 'needs_reconnect' || connection === 'disconnected' ? (
+              <Button label="Reconnect Instagram" primary onPress={startInstagramLogin} />
+            ) : null}
+            {connection === 'connected' ? <Button label="Disconnect Instagram" onPress={disconnect} /> : null}
           </Section>
 
           <ManualFields />

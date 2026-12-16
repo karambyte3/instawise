@@ -25,6 +25,9 @@ export interface Profile {
   mediaCount: number;
   accountType: 'CREATOR' | 'BUSINESS' | 'MANUAL' | string;
   fieldSources: Partial<Record<keyof Profile, FieldSource>>;
+  /** Import state from the server: never, syncing, ok, failed (fixture for demo data). */
+  syncState?: string;
+  lastSyncedAt?: string;
 }
 
 /**

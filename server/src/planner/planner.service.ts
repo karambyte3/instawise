@@ -41,9 +41,10 @@ export class PlannerService {
       include: { gridVariant: true, highlights: { orderBy: { sortOrder: 'asc' } } },
     });
     if (!profile) throw new NotFoundException('No profile yet');
-    const [posts, assets] = await Promise.all([
+    const [posts, assets, connection] = await Promise.all([
       this.prisma.post.findMany({ where: { ownerId, profileId: profile.id, status: { not: 'removed' } } }),
       this.prisma.mediaAsset.findMany({ where: { ownerId, uploadState: 'verified', role: { not: 'derivative' } } }),
+      this.prisma.instagramConnection.findFirst({ where: { userId: ownerId }, orderBy: { updatedAt: 'desc' }, select: { state: true } }),
     ]);
     const variant = profile.gridVariant ?? (await this.ensureVariant(this.prisma, ownerId, profile.id));
     return {
@@ -52,6 +53,8 @@ export class PlannerService {
       posts: posts.map(toApiPost),
       assets: await this.media.toApi(ownerId, assets),
       gridVariant: toApiVariant(variant),
+      /** "none" for dev fixture users; "needs_reconnect" blocks publishing until reconnect (§8). */
+      connection: { state: connection?.state ?? 'none' },
       serverTime: new Date().toISOString(),
     };
   }

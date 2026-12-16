@@ -130,6 +130,8 @@ model InstagramConnection {
   /// AES-256-GCM ciphertext "<keyId>:<iv>:<tag>:<data>"; key lives outside the database.
   encryptedToken  String
   tokenExpiresAt  DateTime?
+  /// When the current token was issued or refreshed (Meta refuses refreshes under 24 h).
+  tokenIssuedAt   DateTime?
   scopes          String[]
   state           ConnectionState @default(connected)
   createdAt       DateTime        @default(now())

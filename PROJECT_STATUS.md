@@ -1,8 +1,8 @@
 # InstaWise — Project status
 
-**Updated:** 16 December 2026 (Phase 0 audit; Phase 1 backend foundation; Phase 3 PWA and cloud planner)
+**Updated:** 16 December 2026 (Phase 0 audit; Phase 1 backend; Phase 3 PWA and cloud planner; Phase 2 Instagram login code)
 **Specification:** `docs/SPECS.md` v0.4 (replaces v0.3). Plan: `docs/IMPLEMENTATION_PLAN.md`.
-**Scope:** §1–§6 are the Phase 0 audit (documentation only). §7 and §9 record the code phases that followed.
+**Scope:** §1–§6 are the Phase 0 audit (documentation only). §7, §9 and §10 record the code phases that followed.
 
 Labels: **[Verified]** checked today by reading or running the code; **[Verified earlier]** checked in an earlier session, not re-run today; **[Not verified]** claim or assumption.
 
@@ -161,7 +161,7 @@ Integration tests cover: 401 without session or with a forged cookie; users see 
 
 ## 8. Next steps
 
-- Phase 2 (Instagram OAuth and import PoC) still needs from Stefan: the Meta app with Instagram Login (exists), a Creator/Business test account with a tester role, and a domain decision (OQ-22) for the OAuth redirect and same-site cookies.
+- Phase 2: code done and tested against a fake Meta server (§10). The real-account check needs the API running on HTTPS at the registered redirect URI (§10.3).
 - Phase 3 leftovers (see §9.4) can be finished alongside Phase 2.
 - Phase 4 (publishing worker) builds on the durable schedule already in PostgreSQL; reorder date swaps and cancel will then also move/cancel jobs.
 
@@ -209,3 +209,25 @@ App:
 
 
 Details per phase: `docs/IMPLEMENTATION_PLAN.md`.
+
+## 10. Phase 2 — Instagram Login and import (code, 16 Dec 2026)
+
+Meta facts and the real-account checklist: `docs/META_API_NOTES.md`.
+
+### 10.1 What changed
+
+- Server `src/instagram/`: `InstagramApi` (authorize URL, code → short-lived → long-lived token, refresh, `/me`, `/me/media` with cursor pagination, carousel children, CDN download; optional fields dropped and retried only on Meta's "unknown field" error), `ConnectionService` (login: professional accounts only, same Instagram account → same user, token encrypted with the connection ID as associated data, expiry stored; refresh of tokens ≥ 24 h old expiring within 20 days; error 190 → `needs_reconnect`; disconnect; deauthorize), `ImportService` (profile fields keeping manual ones, avatar, media upsert by remote ID, images cached to private storage with size read from the file header, Reels with cover and `is_shared_to_feed`, `thumbnail_url` fallback), `OAuthController` (`/auth/instagram/start`, `/callback` with one-time `state` cookie, `/deauthorize` with signed_request check), `InstagramController` (`GET /instagram/connection`, `POST /instagram/sync`, `POST /instagram/disconnect`).
+- Worker: `instagram` queue for imports (queued after each login and on "Refresh from Instagram") and a token refresh every 12 h.
+- Config: `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_REDIRECT_URI` (all or none), `INSTAGRAM_GRAPH_VERSION` (v26.0), `INSTAGRAM_IMPORT_LIMIT`. Migration `instagram_token_issued_at`.
+- App: "Continue with Instagram" works (full-page redirect to the API); messages for cancel, personal account, expired link; reconnect banner when access expired or was removed; Settings shows connection state, last import, Refresh from Instagram, Reconnect, Disconnect (with the logout/disconnect difference explained).
+
+### 10.2 Tests run
+
+- Server `npm test` 36/36: new `instagram.test.ts` runs the whole flow against a fake Meta server with the documented shapes (start/callback, state mismatch, cancel, personal account, bad code, same user on re-login, encrypted token, 2-page import with carousel/Reel/fallback, idempotent re-sync, manual fields kept, refresh, revocation → needs_reconnect, deauthorize signature, disconnect, not-configured redirect).
+- App `npm test` 35/35, typecheck OK.
+
+### 10.3 Needed for the real-account check
+
+- The API reachable over HTTPS at the redirect URI registered in Meta, with `server/.env` holding the app ID/secret (Stefan enters them on the server himself), and the PWA served from the app origin.
+- Then: log in with the tester account, run the checklist in `docs/META_API_NOTES.md`, and only with Stefan's explicit OK per post, the publishing probes (Phase 2 task 5).
+- Not done yet: data deletion callback (Phase 6), imported videos are not copied (only their cover), deleted Instagram posts are not yet removed from the grid on re-sync, imports stop at `INSTAGRAM_IMPORT_LIMIT`.

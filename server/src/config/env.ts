@@ -33,6 +33,18 @@ const EnvSchema = z
     /** Dev/test only: create the bucket and its CORS rule on start. */
     S3_AUTO_CREATE_BUCKET: z.stringbool().default(false),
     STORAGE_QUOTA_BYTES: z.coerce.number().int().min(1).default(2 * 1024 ** 3),
+    // Instagram API with Instagram Login (SPECS §8). Optional: without them the OAuth routes answer 503.
+    INSTAGRAM_APP_ID: z.string().regex(/^\d+$/).optional(),
+    INSTAGRAM_APP_SECRET: z.string().min(16).optional(),
+    /** Must match a redirect URI registered in the Meta app exactly. */
+    INSTAGRAM_REDIRECT_URI: z.string().url().optional(),
+    INSTAGRAM_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
+    /** Overridable only so tests can point at a fake Meta server. */
+    INSTAGRAM_OAUTH_BASE: z.string().url().default('https://www.instagram.com'),
+    INSTAGRAM_API_BASE: z.string().url().default('https://api.instagram.com'),
+    INSTAGRAM_GRAPH_BASE: z.string().url().default('https://graph.instagram.com'),
+    /** Maximum media items imported per sync (pagination stops there). */
+    INSTAGRAM_IMPORT_LIMIT: z.coerce.number().int().min(1).max(10000).default(500),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && env.DEV_LOGIN_ENABLED) {
@@ -40,6 +52,15 @@ const EnvSchema = z
     }
     if (env.NODE_ENV === 'production' && env.S3_AUTO_CREATE_BUCKET) {
       ctx.addIssue({ code: 'custom', path: ['S3_AUTO_CREATE_BUCKET'], message: 'bucket must be provisioned, not auto-created, in production' });
+    }
+    const ig = [env.INSTAGRAM_APP_ID, env.INSTAGRAM_APP_SECRET, env.INSTAGRAM_REDIRECT_URI];
+    if (ig.some(Boolean) && !ig.every(Boolean)) {
+      ctx.addIssue({ code: 'custom', path: ['INSTAGRAM_APP_ID'], message: 'set INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET and INSTAGRAM_REDIRECT_URI together' });
+    }
+    if (env.NODE_ENV === 'production') {
+      for (const key of ['INSTAGRAM_OAUTH_BASE', 'INSTAGRAM_API_BASE', 'INSTAGRAM_GRAPH_BASE'] as const) {
+        if (!env[key].startsWith('https://')) ctx.addIssue({ code: 'custom', path: [key], message: 'must be https in production' });
+      }
     }
     if (env.NODE_ENV === 'production' && !env.COOKIE_SECURE) {
       ctx.addIssue({ code: 'custom', path: ['COOKIE_SECURE'], message: 'secure cookies are required in production' });
@@ -72,6 +93,15 @@ export interface AppConfig {
     autoCreateBucket: boolean;
   };
   storageQuotaBytes: number;
+  instagram: {
+    /** Null when the Meta app is not configured. */
+    app: { appId: string; appSecret: string; redirectUri: string } | null;
+    graphVersion: string;
+    oauthBase: string;
+    apiBase: string;
+    graphBase: string;
+    importLimit: number;
+  };
 }
 
 export class ConfigError extends Error {}
@@ -113,5 +143,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       autoCreateBucket: e.S3_AUTO_CREATE_BUCKET,
     },
     storageQuotaBytes: e.STORAGE_QUOTA_BYTES,
+    instagram: {
+      app:
+        e.INSTAGRAM_APP_ID && e.INSTAGRAM_APP_SECRET && e.INSTAGRAM_REDIRECT_URI
+          ? { appId: e.INSTAGRAM_APP_ID, appSecret: e.INSTAGRAM_APP_SECRET, redirectUri: e.INSTAGRAM_REDIRECT_URI }
+          : null,
+      graphVersion: e.INSTAGRAM_GRAPH_VERSION,
+      oauthBase: e.INSTAGRAM_OAUTH_BASE,
+      apiBase: e.INSTAGRAM_API_BASE,
+      graphBase: e.INSTAGRAM_GRAPH_BASE,
+      importLimit: e.INSTAGRAM_IMPORT_LIMIT,
+    },
   };
 }
