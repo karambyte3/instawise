@@ -1,68 +1,44 @@
-import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import * as VideoThumbnails from 'expo-video-thumbnails';
-import { Platform } from 'react-native';
 
-import limits from '@/config/instagramLimits.json';
+import { putFile } from '@/api/client';
+import { plannerApi } from '@/api/planner';
 import type { MediaAsset } from '@/domain/types';
-import { newId } from '@/lib/id';
 
-import { isAppOwnedRef, MEDIA_DIR, mediaFileUri } from './resolveSource';
+import { captureFrame } from './videoFrames';
 
 /**
- * App-owned media storage (SPECS §5, §10). Picked files are copied into the app's document
- * directory, because picker URIs are temporary. Device originals are never modified.
+ * Media pipeline (SPECS §5, §10): pick → convert where needed (HEIC/other images → JPEG) →
+ * presigned upload to private storage → server verification. Device originals are never
+ * modified; the server keeps the uploaded working copy.
  */
 
-const isWeb = Platform.OS === 'web';
 const JPEG_QUALITY = 0.92;
+const UPLOAD_IMAGE_TYPES = ['image/jpeg', 'image/png'];
+const UPLOAD_VIDEO_TYPES = ['video/mp4', 'video/quicktime'];
 
-function mediaDir(): Directory {
-  const dir = new Directory(Paths.document, MEDIA_DIR);
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  return dir;
-}
+export type ProgressHandler = (fraction: number) => void;
 
 function extensionOf(asset: ImagePicker.ImagePickerAsset): string {
   const fromName = asset.fileName?.split('.').pop();
-  const fromUri = asset.uri.split('?')[0]?.split('.').pop();
-  const ext = (fromName ?? fromUri ?? '').toLowerCase();
-  if (ext && ext.length <= 5) return ext;
-  return asset.type === 'video' ? 'mp4' : 'jpg';
+  const fromUri = asset.uri.startsWith('data:') ? undefined : asset.uri.split('?')[0]?.split('.').pop();
+  return (fromName ?? fromUri ?? '').toLowerCase();
 }
 
-function isHeic(asset: ImagePicker.ImagePickerAsset): boolean {
-  const mime = asset.mimeType?.toLowerCase() ?? '';
-  return mime.includes('heic') || mime.includes('heif') || ['heic', 'heif'].includes(extensionOf(asset));
-}
-
-function mimeFor(asset: ImagePicker.ImagePickerAsset, ext: string): string | undefined {
+function mimeOf(asset: ImagePicker.ImagePickerAsset): string {
   if (asset.mimeType) return asset.mimeType.toLowerCase();
+  const dataMime = /^data:([^;,]+)/.exec(asset.uri)?.[1];
+  if (dataMime) return dataMime.toLowerCase();
   const byExt: Record<string, string> = {
-    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic', heif: 'image/heif',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic', heif: 'image/heif', webp: 'image/webp',
     mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/mp4',
   };
-  return byExt[ext];
-}
-
-/** Moves a temporary file (in the cache) into the media folder, or copies anything else. */
-async function adoptFile(uri: string, name: string): Promise<{ ref: string; size: number }> {
-  const source = new File(uri);
-  const target = new File(mediaDir(), name);
-  if (uri.startsWith(Paths.cache.uri)) {
-    // Picker and manipulator results live in the cache: move them to avoid a duplicate copy.
-    await source.move(target);
-  } else {
-    await source.copy(target);
-  }
-  return { ref: `${MEDIA_DIR}/${name}`, size: target.size };
+  return byExt[extensionOf(asset)] ?? (asset.type === 'video' ? 'video/mp4' : 'image/jpeg');
 }
 
 /**
- * Opens the system photo picker. On iOS 14+ and Android 13+ the system picker needs no
- * full-library permission, so "limited photo access" works (only the chosen items are shared).
- * Live Photos are returned as still images (SPECS §5).
+ * Opens the system photo picker (browser file picker on the web). On iOS 14+ and Android 13+
+ * the system picker needs no full-library permission. Live Photos come back as stills (SPECS §5).
  */
 export async function pickFromDevice(options: {
   multiple: boolean;
@@ -76,20 +52,14 @@ export async function pickFromDevice(options: {
     orderedSelection: true,
     quality: 1,
     exif: false,
-    preferredAssetRepresentationMode:
-      ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+    preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
     videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
   });
   return result.canceled ? [] : result.assets;
 }
 
-/** Storage warning for large videos (SPECS §5), or null when there is enough space. */
-export function storageWarning(bytes: number | undefined): string | null {
-  if (isWeb || !bytes) return null;
-  const free = Paths.availableDiskSpace;
-  if (free - bytes < limits.lowStorageMarginBytes) {
-    return `Low storage: this video needs ${formatBytes(bytes)} and only ${formatBytes(free)} is free.`;
-  }
+/** Informational note for large videos (the server enforces the quota). */
+export function storageWarning(_bytes: number | undefined): string | null {
   return null;
 }
 
@@ -99,77 +69,86 @@ export function formatBytes(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 }
 
-async function posterFor(uri: string, id: string, timeMs = 0) {
-  const thumb = await VideoThumbnails.getThumbnailAsync(uri, { time: timeMs, quality: 0.9 });
-  const { ref } = await adoptFile(thumb.uri, `${id}-poster-${timeMs}.jpg`);
-  return { ref, width: thumb.width, height: thumb.height };
+async function blobOf(uri: string): Promise<Blob> {
+  const res = await fetch(uri);
+  if (!res.ok && res.status !== 0) throw new Error('Could not read the selected file');
+  return res.blob();
 }
 
-/** Copies one picked item into app storage. HEIC is converted to JPEG (SPECS §5, OQ-7). */
-export async function importPickedAsset(picked: ImagePicker.ImagePickerAsset): Promise<MediaAsset> {
-  const id = newId('m');
-  const kind: MediaAsset['kind'] = picked.type === 'video' ? 'video' : 'image';
-  const ext = extensionOf(picked);
-  const createdAt = new Date().toISOString();
-  const durationSec = picked.duration != null ? picked.duration / 1000 : undefined;
+/** Re-encodes an image as high-quality JPEG (HEIC per OQ-7, and formats storage does not accept). */
+async function toJpeg(uri: string): Promise<{ uri: string; width: number; height: number }> {
+  const image = await ImageManipulator.manipulate(uri).renderAsync();
+  const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });
+  return { uri: saved.uri, width: saved.width, height: saved.height };
+}
 
-  if (isWeb) {
-    // Web preview only: no app-owned file system, keep the picker URI.
-    return {
-      id, kind, ref: picked.uri, width: picked.width, height: picked.height, durationSec,
-      fileSizeBytes: picked.fileSize, mimeType: mimeFor(picked, ext), createdAt,
-    };
+async function uploadBlob(
+  blob: Blob,
+  meta: { kind: 'image' | 'video'; mimeType: string; width: number; height: number; durationSec?: number; posterFor?: string },
+  onProgress?: ProgressHandler,
+  beforeComplete?: (assetId: string) => Promise<void>,
+): Promise<MediaAsset> {
+  const reservation = await plannerApi.createUpload({ ...meta, sizeBytes: blob.size });
+  await putFile(reservation.uploadUrl, blob, reservation.uploadHeaders, onProgress);
+  if (beforeComplete) await beforeComplete(reservation.assetId);
+  return plannerApi.completeUpload(reservation.assetId);
+}
+
+/** Uploads one picked item. Videos get a poster frame for grid thumbnails and crops. */
+export async function importPickedAsset(picked: ImagePicker.ImagePickerAsset, onProgress?: ProgressHandler): Promise<MediaAsset> {
+  const mime = mimeOf(picked);
+  if (picked.type === 'video' || mime.startsWith('video/')) {
+    if (!UPLOAD_VIDEO_TYPES.includes(mime)) throw new Error(`Unsupported video format (${mime}). Use MP4 or MOV.`);
+    const blob = await blobOf(picked.uri);
+    const durationSec = picked.duration != null ? picked.duration / 1000 : undefined;
+    return uploadBlob(
+      blob,
+      { kind: 'video', mimeType: mime, width: picked.width, height: picked.height, durationSec },
+      onProgress,
+      async (videoId) => {
+        try {
+          const frame = await captureFrame(picked.uri, 0);
+          await uploadBlob(await blobOf(frame.uri), { kind: 'image', mimeType: 'image/jpeg', width: frame.width, height: frame.height, posterFor: videoId });
+        } catch {
+          // Without a poster the grid shows a placeholder; the video itself still works.
+        }
+      },
+    );
   }
 
-  if (kind === 'image' && isHeic(picked)) {
-    const image = await ImageManipulator.manipulate(picked.uri).renderAsync();
-    const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });
-    const { ref, size } = await adoptFile(saved.uri, `${id}.jpg`);
-    return { id, kind, ref, width: saved.width, height: saved.height, fileSizeBytes: size, mimeType: 'image/jpeg', createdAt };
-  }
-
-  const { ref, size } = await adoptFile(picked.uri, `${id}.${ext}`);
-  const asset: MediaAsset = {
-    id, kind, ref, width: picked.width, height: picked.height, durationSec,
-    fileSizeBytes: size, mimeType: mimeFor(picked, ext), createdAt,
-  };
-  if (kind === 'video') {
+  let source = { uri: picked.uri, width: picked.width, height: picked.height, mime };
+  if (!UPLOAD_IMAGE_TYPES.includes(mime)) {
     try {
-      const poster = await posterFor(mediaFileUri(ref), id, 0);
-      asset.posterRef = poster.ref;
-      // Some platforms report rotated video dimensions; the poster frame is authoritative.
-      asset.width = poster.width;
-      asset.height = poster.height;
+      const jpeg = await toJpeg(picked.uri);
+      source = { ...jpeg, mime: 'image/jpeg' };
     } catch {
-      // Without a poster the grid shows a placeholder; the video itself still works.
+      throw new Error(
+        mime.includes('hei')
+          ? 'This browser cannot read HEIC photos. Use Safari, or export the photo as JPEG.'
+          : `Unsupported image format (${mime}).`,
+      );
     }
   }
-  return asset;
+  const blob = await blobOf(source.uri);
+  return uploadBlob(blob, { kind: 'image', mimeType: source.mime, width: source.width, height: source.height }, onProgress);
 }
 
 /** Video frame as a cover image (SPECS §5, "choosing a video frame"). */
 export async function frameAsCover(video: MediaAsset, timeMs: number): Promise<MediaAsset> {
-  const id = newId('m');
-  const sourceUri = isAppOwnedRef(video.ref) ? mediaFileUri(video.ref) : video.ref;
-  const thumb = await VideoThumbnails.getThumbnailAsync(sourceUri, { time: timeMs, quality: 0.95 });
-  const { ref, size } = await adoptFile(thumb.uri, `${id}.jpg`);
-  return {
-    id, kind: 'image', ref, width: thumb.width, height: thumb.height, fileSizeBytes: size,
-    mimeType: 'image/jpeg', createdAt: new Date().toISOString(),
-  };
+  const frame = await captureFrame(video.ref, timeMs, 0.95);
+  return uploadBlob(await blobOf(frame.uri), { kind: 'image', mimeType: 'image/jpeg', width: frame.width, height: frame.height });
 }
 
 /** Temporary preview frames for the cover picker (not stored). */
 export async function previewFrames(video: MediaAsset, count: number): Promise<{ timeMs: number; uri: string }[]> {
-  if (isWeb || !video.durationSec) return [];
-  const sourceUri = isAppOwnedRef(video.ref) ? mediaFileUri(video.ref) : video.ref;
+  if (!video.durationSec) return [];
   const total = video.durationSec * 1000;
-  const times = Array.from({ length: count }, (_, i) => Math.round((total * i) / count));
   const frames: { timeMs: number; uri: string }[] = [];
-  for (const timeMs of times) {
+  for (let i = 0; i < count; i++) {
+    const timeMs = Math.round((total * i) / count);
     try {
-      const t = await VideoThumbnails.getThumbnailAsync(sourceUri, { time: timeMs, quality: 0.5 });
-      frames.push({ timeMs, uri: t.uri });
+      const f = await captureFrame(video.ref, timeMs, 0.5);
+      frames.push({ timeMs, uri: f.uri });
     } catch {
       // Skip frames that cannot be decoded.
     }
@@ -177,16 +156,7 @@ export async function previewFrames(video: MediaAsset, count: number): Promise<{
   return frames;
 }
 
-/** Deletes the app-owned files of an asset (never device originals or bundled files). */
-export function deleteAssetFiles(asset: MediaAsset): void {
-  if (isWeb) return;
-  for (const ref of [asset.ref, asset.posterRef]) {
-    if (!ref || !isAppOwnedRef(ref)) continue;
-    try {
-      const f = new File(mediaFileUri(ref));
-      if (f.exists) f.delete();
-    } catch {
-      // A missing file is not an error here.
-    }
-  }
+/** Deletes uploaded media that ended up unused (cancelled editor session). Best effort. */
+export async function deleteUnusedMedia(assets: MediaAsset[]): Promise<void> {
+  await Promise.all(assets.map((a) => plannerApi.deleteMedia(a.id).catch(() => undefined)));
 }

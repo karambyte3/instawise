@@ -12,7 +12,7 @@ export interface ProfileLink {
 
 export interface Profile {
   id: string;
-  /** null in manual mode (no Instagram connection). */
+  /** Remote Instagram account ID; null for dev fixture users (SPECS OQ-21). */
   instagramAccountId: string | null;
   username: string;
   displayName: string;
@@ -23,15 +23,14 @@ export interface Profile {
   followersCount: number;
   followingCount: number;
   mediaCount: number;
-  accountType: 'CREATOR' | 'BUSINESS' | 'MANUAL';
+  accountType: 'CREATOR' | 'BUSINESS' | 'MANUAL' | string;
   fieldSources: Partial<Record<keyof Profile, FieldSource>>;
 }
 
 /**
- * Stored media reference:
- * - `bundle:<key>`: placeholder image shipped with the app (demo data);
- * - `media/<file>`: app-owned copy, relative to the app's document directory (SPECS §10);
- * - any other URI (web preview only, where there is no app-owned file system).
+ * Media reference:
+ * - `bundle:<key>`: placeholder image shipped with the app (dev fixture data);
+ * - an https URL: short-lived presigned URL from the server (SPECS §10, media in R2).
  * Resolved to a renderable source by `src/media/resolveSource.ts`.
  */
 export type AssetRef = string;
@@ -50,11 +49,14 @@ export interface MediaAsset {
   mimeType?: string;
   /** Videos: still frame used for thumbnails and crop editing. */
   posterRef?: AssetRef;
+  posterAssetId?: string;
+  uploadState?: 'pending' | 'uploaded' | 'verified' | 'failed';
   createdAt?: string;
 }
 
 export type PostOrigin = 'planned' | 'imported';
-export type PostStatus = 'draft' | 'scheduled' | 'published_pending_match' | 'published' | 'removed';
+/** SPECS v0.4 §7. draft = no date; archive/pin are GridVariant overrides, not statuses. */
+export type PostStatus = 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'removed';
 export type PostKind = 'photo' | 'carousel' | 'reel';
 
 /**
@@ -110,6 +112,10 @@ export interface Post {
   isSharedToFeed?: boolean;
   feedCrop?: FeedCrop;
   gridCrop?: GridCrop;
+  /** Server revision for optimistic concurrency (SPECS §10); absent before the first save. */
+  revision?: number;
+  /** Manual-match ambiguity for posts published outside the app (SPECS §8). */
+  matchState?: 'none' | 'pending' | 'confirmed';
   createdAt?: string;
   updatedAt?: string;
 }
@@ -124,6 +130,7 @@ export interface GridVariant {
   unscheduledOrder: string[];
   /** Imported order corrected once by hand; null = derived from timestamps (SPECS §4). */
   originalImportedOrder: string[] | null;
+  revision?: number;
 }
 
 export interface Highlight {

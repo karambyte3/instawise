@@ -1,123 +1,202 @@
 import { create } from 'zustand';
 
-import { getDatabase } from '@/db/database';
-import {
-  deleteAssetRows,
-  findOrphanAssetIds,
-  loadSnapshot,
-  savePost as savePostRow,
-  saveSnapshot,
-  type PlannerSnapshot,
-} from '@/db/repository';
-import { variantAfterSave } from '@/domain/grid';
+import { ApiError, setCsrfToken, setUnauthorizedHandler } from '@/api/client';
+import { plannerApi, postContent, type PlannerSnapshot } from '@/api/planner';
 import type { GridVariant, Highlight, MediaAsset, Post, Profile } from '@/domain/types';
-import { deleteAssetFiles } from '@/media/mediaLibrary';
-import { mockAssets } from '@/mock/assets';
-import { mockGridVariant, mockHighlights, mockPosts, mockProfile } from '@/mock/profile';
+import { deleteUnusedMedia } from '@/media/mediaLibrary';
 
 /**
- * App state, hydrated from SQLite (SPECS §10). Local data is authoritative for plans (§8);
- * every change is written to the database before the UI state is updated.
+ * App state (SPECS v0.4 §10): the server (PostgreSQL) is the source of truth; this store is a
+ * per-session cache of it. Online-first: changes go to the API, then the store is refreshed.
+ * No offline writes; a lost connection is shown explicitly.
  */
+
+type AuthState = 'checking' | 'signedOut' | 'signedIn';
+
 interface PlannerState {
-  status: 'loading' | 'ready' | 'error';
+  auth: AuthState;
+  status: 'idle' | 'loading' | 'ready' | 'error';
   error: string | null;
+  offline: boolean;
+  userId: string | null;
   profile: Profile;
   highlights: Highlight[];
   posts: Post[];
   assets: Record<string, MediaAsset>;
   gridVariant: GridVariant;
 
-  hydrate: () => Promise<void>;
-  /** Creates or updates a planned post with its newly imported media. */
+  /** Restores the session from the cookie, then loads data. */
+  init: () => Promise<void>;
+  devLogin: (fixture: string) => Promise<void>;
+  /** Ends this session and clears the private cache; scheduled jobs are untouched (SPECS §9). */
+  logout: () => Promise<void>;
+  refresh: () => Promise<void>;
+  /** Creates or updates a planned post. Media must already be uploaded. */
   savePost: (post: Post, newAssets: MediaAsset[], replacedAssetIds?: string[]) => Promise<void>;
   /** "Remove from plan" (SPECS §4): status `removed`, media kept. */
   removeFromPlan: (postId: string) => Promise<void>;
-  /** Deletes files of media imported in an editor session that was cancelled. */
+  /** Cancel a schedule (OQ-19); the caller confirms first. */
+  cancelSchedule: (postId: string) => Promise<void>;
+  updateGrid: (next: GridVariant) => Promise<void>;
+  /** Deletes media uploaded in an editor session that was cancelled. */
   discardUnsavedAssets: (assets: MediaAsset[]) => void;
 }
 
-/** First start: the manual-mode demo profile from step 2, so the app is never empty. */
-function demoSnapshot(): PlannerSnapshot {
-  return {
-    profile: mockProfile,
-    highlights: mockHighlights,
-    posts: mockPosts,
-    assets: mockAssets,
-    gridVariant: mockGridVariant,
-  };
-}
-
-const byId = (assets: MediaAsset[]) => Object.fromEntries(assets.map((a) => [a.id, a]));
-
-export const usePlannerStore = create<PlannerState>((set, get) => ({
-  status: 'loading',
+const EMPTY_PROFILE: Profile = {
+  id: '',
+  instagramAccountId: null,
+  username: '',
+  displayName: '',
+  biography: '',
+  category: '',
+  links: [],
+  avatarAssetId: null,
+  followersCount: 0,
+  followingCount: 0,
+  mediaCount: 0,
+  accountType: 'CREATOR',
+  fieldSources: {},
+};
+const EMPTY_VARIANT: GridVariant = {
+  id: '',
+  profileId: '',
+  pinnedPostIds: [],
+  archivedPostIds: [],
+  unscheduledOrder: [],
+  originalImportedOrder: null,
+};
+const EMPTY = {
+  status: 'idle' as const,
   error: null,
-  // Placeholders until hydrate() finishes; screens render only when status === 'ready'.
-  profile: mockProfile,
+  userId: null,
+  profile: EMPTY_PROFILE,
   highlights: [],
   posts: [],
   assets: {},
-  gridVariant: mockGridVariant,
+  gridVariant: EMPTY_VARIANT,
+};
 
-  hydrate: async () => {
+const byId = (assets: MediaAsset[]) => Object.fromEntries(assets.map((a) => [a.id, a]));
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function applySnapshot(s: PlannerSnapshot) {
+  return {
+    status: 'ready' as const,
+    error: null,
+    offline: false,
+    profile: s.profile,
+    highlights: s.highlights,
+    posts: s.posts,
+    assets: byId(s.assets),
+    gridVariant: s.gridVariant,
+  };
+}
+
+export const usePlannerStore = create<PlannerState>((set, get) => {
+  const signedOut = () => {
+    setCsrfToken(null);
+    set({ ...EMPTY, auth: 'signedOut', offline: false });
+  };
+  setUnauthorizedHandler(() => {
+    if (get().auth === 'signedIn') signedOut();
+  });
+
+  /** Runs a mutation; on a conflict or failure the store re-syncs with the server. */
+  const mutate = async (fn: () => Promise<unknown>) => {
     try {
-      const db = await getDatabase();
-      let snapshot = await loadSnapshot(db);
-      if (!snapshot) {
-        snapshot = demoSnapshot();
-        await saveSnapshot(db, snapshot);
-      }
-      set({
-        status: 'ready',
-        error: null,
-        profile: snapshot.profile,
-        highlights: snapshot.highlights,
-        posts: snapshot.posts,
-        assets: byId(snapshot.assets),
-        gridVariant: snapshot.gridVariant,
-      });
+      await fn();
     } catch (e) {
-      set({ status: 'error', error: e instanceof Error ? e.message : String(e) });
+      if (e instanceof ApiError && e.status === 0) set({ offline: true });
+      await get().refresh().catch(() => undefined);
+      throw e;
     }
-  },
+    await get().refresh();
+  };
 
-  savePost: async (post, newAssets, replacedAssetIds = []) => {
-    const db = await getDatabase();
-    const variant = variantAfterSave(get().gridVariant, post);
-    await savePostRow(db, post, newAssets, variant);
-    set((s) => {
-      const exists = s.posts.some((p) => p.id === post.id);
-      return {
-        posts: exists ? s.posts.map((p) => (p.id === post.id ? post : p)) : [post, ...s.posts],
-        assets: { ...s.assets, ...byId(newAssets) },
-        gridVariant: variant,
-      };
-    });
-    // Media dropped from the post during editing: delete only if nothing else uses it.
-    const orphans = await findOrphanAssetIds(db, replacedAssetIds);
-    if (orphans.length > 0) {
-      const assets = get().assets;
-      for (const id of orphans) {
-        const a = assets[id];
-        if (a) deleteAssetFiles(a);
+  return {
+    ...EMPTY,
+    auth: 'checking',
+    offline: false,
+
+    init: async () => {
+      try {
+        const s = await plannerApi.session();
+        setCsrfToken(s.csrfToken);
+        set({ auth: 'signedIn', userId: s.userId });
+        await get().refresh();
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) return signedOut();
+        set({ auth: 'signedOut', status: 'error', error: message(e), offline: e instanceof ApiError && e.status === 0 });
       }
-      await deleteAssetRows(db, orphans);
-      set((s) => {
-        const next = { ...s.assets };
-        for (const id of orphans) delete next[id];
-        return { assets: next };
-      });
-    }
-  },
+    },
 
-  removeFromPlan: async (postId) => {
-    const post = get().posts.find((p) => p.id === postId);
-    if (!post || post.origin !== 'planned') return;
-    await get().savePost({ ...post, status: 'removed', updatedAt: new Date().toISOString() }, []);
-  },
+    devLogin: async (fixture) => {
+      const s = await plannerApi.devLogin(fixture);
+      setCsrfToken(s.csrfToken);
+      set({ auth: 'signedIn', userId: s.userId });
+      await get().refresh();
+    },
 
-  discardUnsavedAssets: (assets) => {
-    for (const a of assets) deleteAssetFiles(a);
-  },
-}));
+    logout: async () => {
+      try {
+        await plannerApi.logout();
+      } finally {
+        signedOut();
+      }
+    },
+
+    refresh: async () => {
+      if (get().status !== 'ready') set({ status: 'loading' });
+      try {
+        set(applySnapshot(await plannerApi.snapshot()));
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 0) {
+          // Keep showing the last data, but make the lost connection explicit.
+          set((s) => ({ offline: true, status: s.status === 'ready' ? 'ready' : 'error', error: message(e) }));
+          return;
+        }
+        if (e instanceof ApiError && e.status === 401) return;
+        set({ status: 'error', error: message(e) });
+      }
+    },
+
+    savePost: async (post, newAssets, replacedAssetIds = []) => {
+      const existing = get().posts.find((p) => p.id === post.id);
+      set((s) => ({ assets: { ...s.assets, ...byId(newAssets) } }));
+      await mutate(() =>
+        existing?.revision !== undefined
+          ? plannerApi.updatePost(post.id, existing.revision, postContent(post))
+          : plannerApi.createPost(postContent(post)),
+      );
+      // Media dropped while editing: the server refuses to delete anything still referenced.
+      if (replacedAssetIds.length) void deleteUnusedMedia(replacedAssetIds.map((id) => ({ id }) as MediaAsset));
+    },
+
+    removeFromPlan: async (postId) => {
+      const post = get().posts.find((p) => p.id === postId);
+      if (!post || post.origin !== 'planned' || post.revision === undefined) return;
+      await mutate(() => plannerApi.removePost(postId, post.revision!));
+    },
+
+    cancelSchedule: async (postId) => {
+      const post = get().posts.find((p) => p.id === postId);
+      if (!post || post.revision === undefined) return;
+      await mutate(() => plannerApi.cancelSchedule(postId, post.revision!));
+    },
+
+    updateGrid: async (next) => {
+      const previous = get().gridVariant;
+      set({ gridVariant: next }); // optimistic; reverted by refresh() on failure
+      try {
+        set({ gridVariant: await plannerApi.updateGrid({ ...next, revision: previous.revision }) });
+      } catch (e) {
+        await get().refresh();
+        throw e;
+      }
+    },
+
+    discardUnsavedAssets: (assets) => {
+      void deleteUnusedMedia(assets);
+    },
+  };
+});

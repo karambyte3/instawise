@@ -38,7 +38,7 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={[styles.column, { width }]}>
-        <ProfileTopBar username={profile.username} onNewPost={() => router.push('/post/edit')} />
+        <ProfileTopBar username={profile.username} onNewPost={() => router.push('/post/edit')} onMenu={() => router.push('/settings')} />
         <ScrollView showsVerticalScrollIndicator={false}>
           <ProfileHeader
             profile={profile}

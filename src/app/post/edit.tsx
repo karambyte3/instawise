@@ -150,21 +150,22 @@ export default function EditPostScreen() {
     }
     const picked = await pickFromDevice({ multiple: true, selectionLimit: remaining });
     if (picked.length === 0) return;
-    setBusy('Importing media…');
     const newNotices: string[] = [];
     const imported: MediaAsset[] = [];
     try {
-      for (const p of picked) {
+      for (const [i, p] of picked.entries()) {
+        const label = picked.length > 1 ? `Uploading ${i + 1} of ${picked.length}` : 'Uploading';
+        setBusy(`${label}…`);
         const warning = p.type === 'video' ? storageWarning(p.fileSize) : null;
         if (warning) newNotices.push(warning);
-        const asset = await importPickedAsset(p);
+        const asset = await importPickedAsset(p, (f) => setBusy(`${label}… ${Math.round(f * 100)}%`));
         if (asset.kind === 'video' && asset.fileSizeBytes) {
           newNotices.push(`Video ${draft.mediaIds.length + imported.length + 1}: ${formatBytes(asset.fileSizeBytes)}`);
         }
         imported.push(asset);
       }
     } catch (e) {
-      newNotices.push(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
+      newNotices.push(`Upload failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }
@@ -225,7 +226,7 @@ export default function EditPostScreen() {
   const coverFromDevice = async () => {
     const [picked] = await pickFromDevice({ multiple: false, mediaTypes: ['images'] });
     if (!picked) return;
-    setBusy('Importing cover…');
+    setBusy('Uploading cover…');
     try {
       const cover = await importPickedAsset(picked);
       setSessionAssets((s) => [...s, cover]);
@@ -274,7 +275,7 @@ export default function EditPostScreen() {
   };
 
   const remove = () =>
-    confirm('Remove from plan?', 'The post is hidden from the grid. Its media stays on the device.', 'Remove', async () => {
+    confirm('Remove from plan?', 'The post is hidden from the grid. Its media is kept.', 'Remove', async () => {
       if (!existing) return;
       await removeFromPlan(existing.id);
       discardUnsavedAssets(sessionAssets);

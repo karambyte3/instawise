@@ -117,12 +117,11 @@ export function buildPost(
   const scheduledAt = draft.schedule ? wallTimeToUtc(draft.schedule.wall, draft.schedule.timeZone) : undefined;
   const hashtags = parseHashtags(draft.hashtagsText);
   const existing = base.existing;
-  const status =
-    existing && (existing.status === 'published' || existing.status === 'published_pending_match')
-      ? existing.status
-      : scheduledAt
-        ? 'scheduled'
-        : 'draft';
+  const status = existing && (existing.status === 'published' || existing.status === 'publishing')
+    ? existing.status
+    : scheduledAt
+      ? 'scheduled'
+      : 'draft';
 
   return {
     id: draft.id,
@@ -139,6 +138,7 @@ export function buildPost(
     scheduledAt,
     timezone: draft.schedule?.timeZone,
     remoteId: existing?.remoteId,
+    revision: existing?.revision,
     feedCrop: kind === 'reel' ? undefined : { aspect: draft.feedAspect, rects },
     gridCrop: draft.gridCrop,
     createdAt: existing?.createdAt ?? base.now,

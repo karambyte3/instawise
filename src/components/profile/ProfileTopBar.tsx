@@ -5,7 +5,7 @@ import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 
-export function ProfileTopBar({ username, onNewPost }: { username: string; onNewPost?: () => void }) {
+export function ProfileTopBar({ username, onNewPost, onMenu }: { username: string; onNewPost?: () => void; onMenu?: () => void }) {
   const { colors } = useTheme();
   return (
     <View style={styles.bar}>
@@ -18,7 +18,7 @@ export function ProfileTopBar({ username, onNewPost }: { username: string; onNew
         </AppText>
         <Ionicons name="chevron-down" size={16} color={colors.icon} />
       </View>
-      <Pressable accessibilityLabel="Menu" hitSlop={8} style={[styles.side, styles.right]}>
+      <Pressable accessibilityLabel="Menu" accessibilityRole="button" onPress={onMenu} hitSlop={8} style={[styles.side, styles.right]}>
         <Ionicons name="menu" size={28} color={colors.icon} />
       </Pressable>
     </View>
