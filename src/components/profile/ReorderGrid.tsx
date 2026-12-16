@@ -39,7 +39,11 @@ const move = <T,>(list: T[], from: number, to: number) => {
  */
 export function ReorderGrid({ pinned, items, assets, width, lockedIds, onMove, onDragActive }: ReorderGridProps) {
   const { colors } = useTheme();
-  const cellWidth = (width - grid.gap * (grid.columns - 1)) / grid.columns;
+  // The real width can be smaller than `width` (a web scrollbar takes space), so measure it;
+  // otherwise three cells no longer fit in a row.
+  const [measured, setMeasured] = useState<number | null>(null);
+  const available = Math.min(width, measured ?? width);
+  const cellWidth = Math.floor(((available - grid.gap * (grid.columns - 1)) / grid.columns) * 100) / 100;
   const cellHeight = cellWidth / grid.cellAspectRatio;
   const [selected, setSelected] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; from: number; hover: number } | null>(null);
@@ -170,7 +174,7 @@ export function ReorderGrid({ pinned, items, assets, width, lockedIds, onMove, o
   const floatOrigin = drag ? origin(drag.from) : { x: 0, y: 0 };
 
   return (
-    <View style={styles.wrap}>
+    <View style={styles.wrap} onLayout={(e) => setMeasured(e.nativeEvent.layout.width)}>
       {pinned.length > 0 ? (
         <>
           <View style={[styles.grid, { gap: grid.gap }]}>
