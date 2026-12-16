@@ -21,10 +21,25 @@ const EnvSchema = z
       .refine((v) => v.split(',').every((e) => keyEntry.test(e.trim())), 'expected "<keyId>:<base64>" entries'),
     TOKEN_ENCRYPTION_ACTIVE_KEY: z.string().min(1),
     DEV_LOGIN_ENABLED: z.stringbool().default(false),
+    // S3-compatible object storage: Cloudflare R2 in production, RustFS locally (SPECS §10).
+    S3_ENDPOINT: z.string().url(),
+    /** Host the browser uses for presigned URLs, if it differs from S3_ENDPOINT (docker compose). */
+    S3_PUBLIC_ENDPOINT: z.string().url().optional(),
+    S3_REGION: z.string().default('auto'),
+    S3_BUCKET: z.string().min(3),
+    S3_ACCESS_KEY_ID: z.string().min(1),
+    S3_SECRET_ACCESS_KEY: z.string().min(1),
+    S3_FORCE_PATH_STYLE: z.stringbool().default(false),
+    /** Dev/test only: create the bucket and its CORS rule on start. */
+    S3_AUTO_CREATE_BUCKET: z.stringbool().default(false),
+    STORAGE_QUOTA_BYTES: z.coerce.number().int().min(1).default(2 * 1024 ** 3),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && env.DEV_LOGIN_ENABLED) {
       ctx.addIssue({ code: 'custom', path: ['DEV_LOGIN_ENABLED'], message: 'dev login must be off in production' });
+    }
+    if (env.NODE_ENV === 'production' && env.S3_AUTO_CREATE_BUCKET) {
+      ctx.addIssue({ code: 'custom', path: ['S3_AUTO_CREATE_BUCKET'], message: 'bucket must be provisioned, not auto-created, in production' });
     }
     if (env.NODE_ENV === 'production' && !env.COOKIE_SECURE) {
       ctx.addIssue({ code: 'custom', path: ['COOKIE_SECURE'], message: 'secure cookies are required in production' });
@@ -46,6 +61,17 @@ export interface AppConfig {
   tokenKeys: Map<string, Buffer>;
   activeTokenKeyId: string;
   devLoginEnabled: boolean;
+  s3: {
+    endpoint: string;
+    publicEndpoint: string;
+    region: string;
+    bucket: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+    forcePathStyle: boolean;
+    autoCreateBucket: boolean;
+  };
+  storageQuotaBytes: number;
 }
 
 export class ConfigError extends Error {}
@@ -76,5 +102,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     tokenKeys,
     activeTokenKeyId: e.TOKEN_ENCRYPTION_ACTIVE_KEY,
     devLoginEnabled: e.DEV_LOGIN_ENABLED,
+    s3: {
+      endpoint: e.S3_ENDPOINT,
+      publicEndpoint: e.S3_PUBLIC_ENDPOINT ?? e.S3_ENDPOINT,
+      region: e.S3_REGION,
+      bucket: e.S3_BUCKET,
+      accessKeyId: e.S3_ACCESS_KEY_ID,
+      secretAccessKey: e.S3_SECRET_ACCESS_KEY,
+      forcePathStyle: e.S3_FORCE_PATH_STYLE,
+      autoCreateBucket: e.S3_AUTO_CREATE_BUCKET,
+    },
+    storageQuotaBytes: e.STORAGE_QUOTA_BYTES,
   };
 }

@@ -51,9 +51,16 @@ jobs:
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+      storage:
+        image: rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+        env:
+          RUSTFS_ACCESS_KEY: devaccesskey
+          RUSTFS_SECRET_KEY: devsecretkey123
+        ports: ['9000:9000']
     env:
       DATABASE_URL: postgresql://feedplanner:feedplanner@localhost:5432/feedplanner
       REDIS_URL: redis://localhost:6379
+      S3_ENDPOINT: http://localhost:9000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

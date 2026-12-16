@@ -169,6 +169,8 @@ model MediaAsset {
   ownerId     String      @db.Uuid
   kind        MediaKind
   role        MediaRole   @default(source)
+  /// For derivatives: what they are ("poster" for a video's still frame).
+  purpose     String?
   /// Derivatives point to their source asset.
   sourceId    String?     @db.Uuid
   objectKey   String      @unique

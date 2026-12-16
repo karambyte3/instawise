@@ -19,6 +19,14 @@ const env = {
   COOKIE_SECURE: 'false',
   TOKEN_ENCRYPTION_KEYS: `k1:${randomBytes(32).toString('base64')}`,
   TOKEN_ENCRYPTION_ACTIVE_KEY: 'k1',
+  S3_ENDPOINT: process.env.S3_ENDPOINT ?? 'http://localhost:9000',
+  S3_BUCKET: process.env.S3_BUCKET ?? 'feedplanner-test',
+  S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID ?? 'devaccesskey',
+  S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY ?? 'devsecretkey123',
+  S3_REGION: process.env.S3_REGION ?? 'us-east-1',
+  S3_FORCE_PATH_STYLE: 'true',
+  S3_AUTO_CREATE_BUCKET: 'true',
+  STORAGE_QUOTA_BYTES: String(5 * 1024 ** 2),
 };
 
 interface Client {
@@ -84,13 +92,17 @@ describe('API with dev login enabled', () => {
   });
 
   test('each user sees only their own profile and posts', async () => {
-    const a = (await (await call('/posts', { as: alice })).json()) as { ownerId: string }[];
-    const b = (await (await call('/posts', { as: bob })).json()) as { ownerId: string }[];
-    assert.ok(a.length > 0 && b.length > 0);
-    assert.ok(a.every((p) => p.ownerId === alice.userId));
-    assert.ok(b.every((p) => p.ownerId === bob.userId));
-    const pa = (await (await call('/profile', { as: alice })).json()) as { ownerId: string };
+    const pa = (await (await call('/profile', { as: alice })).json()) as { id: string; ownerId: string };
+    const pb = (await (await call('/profile', { as: bob })).json()) as { id: string; ownerId: string };
     assert.equal(pa.ownerId, alice.userId);
+    assert.equal(pb.ownerId, bob.userId);
+    const a = (await (await call('/posts', { as: alice })).json()) as { id: string; profileId: string }[];
+    const b = (await (await call('/posts', { as: bob })).json()) as { id: string; profileId: string }[];
+    assert.ok(a.length > 0 && b.length > 0);
+    assert.ok(a.every((p) => p.profileId === pa.id));
+    assert.ok(b.every((p) => p.profileId === pb.id));
+    const ids = new Set(a.map((p) => p.id));
+    assert.ok(b.every((p) => !ids.has(p.id)));
   });
 
   test("another user's post is not found, for reads and writes", async () => {

@@ -3,6 +3,7 @@ import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 
 import { CurrentUserId } from '../auth/decorators.js';
 import { SESSION_COOKIE } from '../auth/session.service.js';
+import { toApiProfile } from '../planner/mappers.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 /** One profile per user initially (SPECS §1). */
@@ -14,11 +15,8 @@ export class ProfilesController {
 
   @Get()
   async current(@CurrentUserId() ownerId: string) {
-    const profile = await this.prisma.profile.findFirst({
-      where: { ownerId },
-      include: { gridVariant: true, highlights: { orderBy: { sortOrder: 'asc' } } },
-    });
+    const profile = await this.prisma.profile.findFirst({ where: { ownerId } });
     if (!profile) throw new NotFoundException('No profile yet');
-    return profile;
+    return { ...toApiProfile(profile), ownerId: profile.ownerId };
   }
 }

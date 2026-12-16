@@ -30,20 +30,30 @@ export async function ensureDevFixtureUser(prisma: PrismaService, fixtureKey: st
       },
     });
 
-    const asset = (n: number) =>
+    // Keys and sizes of the app's bundled placeholders (src/mock/assets.ts in the app).
+    const asset = (key: string, width: number, height: number) =>
       tx.mediaAsset.create({
         data: {
           ownerId: user.id,
           kind: 'image',
           role: 'source',
-          objectKey: `fixtures/${user.id}/photo-${String(n).padStart(2, '0')}.jpg`,
+          objectKey: `fixtures/${user.id}/${key}.jpg`,
           mimeType: 'image/jpeg',
-          width: 1080,
-          height: 1350,
+          width,
+          height,
           uploadState: 'verified',
         },
       });
-    const [a1, a2, a3, a4, a5] = await Promise.all([1, 2, 3, 9, 10].map(asset));
+    const avatar = await asset('avatar', 320, 320);
+    const a1 = await asset('m01', 540, 675);
+    const a2 = await asset('m02', 540, 540);
+    const a3 = await asset('m03', 540, 283);
+    const a4 = await asset('m04', 540, 720);
+    const a5 = await asset('m10', 540, 720);
+    await tx.profile.update({
+      where: { id: profile.id },
+      data: { metadata: { ...(profile.metadata as object), avatarAssetId: avatar.id } },
+    });
 
     const base = { ownerId: user.id, profileId: profile.id };
     const draft = await tx.post.create({

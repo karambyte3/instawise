@@ -11,6 +11,10 @@ const base = {
   APP_ORIGIN: 'http://localhost:8081',
   TOKEN_ENCRYPTION_KEYS: `k1:${randomBytes(32).toString('base64')}`,
   TOKEN_ENCRYPTION_ACTIVE_KEY: 'k1',
+  S3_ENDPOINT: 'http://localhost:9000',
+  S3_BUCKET: 'media',
+  S3_ACCESS_KEY_ID: 'key',
+  S3_SECRET_ACCESS_KEY: 'secret',
 };
 
 test('loads a valid configuration with safe defaults', () => {
@@ -34,6 +38,7 @@ test('fails fast on missing variables without echoing values', () => {
 test('refuses dev login and insecure cookies in production', () => {
   assert.throws(() => loadConfig({ ...base, NODE_ENV: 'production', DEV_LOGIN_ENABLED: 'true' }), /DEV_LOGIN_ENABLED/);
   assert.throws(() => loadConfig({ ...base, NODE_ENV: 'production', COOKIE_SECURE: 'false' }), /COOKIE_SECURE/);
+  assert.throws(() => loadConfig({ ...base, NODE_ENV: 'production', S3_AUTO_CREATE_BUCKET: 'true' }), /S3_AUTO_CREATE_BUCKET/);
   assert.doesNotThrow(() => loadConfig({ ...base, NODE_ENV: 'production' }));
 });
 

@@ -1,4 +1,4 @@
-import { Body, ConflictException, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 
@@ -6,55 +6,76 @@ import { CurrentUserId } from '../auth/decorators.js';
 import { SESSION_COOKIE } from '../auth/session.service.js';
 import { ZodPipe } from '../common/zod-pipe.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-
-/** Phase 1 subset: text fields only. Media, crops and schedule follow in Phase 3. */
-const UpdatePostSchema = z.strictObject({
-  revision: z.number().int().min(1),
-  caption: z.string().max(2200).nullable().optional(),
-  hashtags: z.array(z.string().min(1).max(100)).max(30).optional(),
-  location: z.string().max(200).nullable().optional(),
-});
-type UpdatePostBody = z.infer<typeof UpdatePostSchema>;
+import { toApiPost } from './mappers.js';
+import {
+  PatchPostTextSchema,
+  PostContentSchema,
+  RevisionSchema,
+  UpdatePostSchema,
+  type PatchPostText,
+  type PostContent,
+  type UpdatePost,
+} from './planner.schemas.js';
+import { PlannerService } from './planner.service.js';
 
 /**
- * Every query is scoped by ownerId from the session (SPECS §15). Another user's post
- * returns 404, never 403, so IDs cannot be probed.
+ * Planned posts. Another user's post returns 404, never 403, so IDs cannot be probed.
+ * Every change sends the revision it read (optimistic concurrency, SPECS §10).
  */
 @ApiTags('planner')
 @ApiCookieAuth(SESSION_COOKIE)
 @Controller('posts')
 export class PostsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly planner: PlannerService,
+  ) {}
 
   @Get()
-  list(@CurrentUserId() ownerId: string) {
-    return this.prisma.post.findMany({ where: { ownerId, status: { not: 'removed' } }, orderBy: { createdAt: 'asc' } });
+  async list(@CurrentUserId() ownerId: string) {
+    const posts = await this.prisma.post.findMany({ where: { ownerId, status: { not: 'removed' } }, orderBy: { createdAt: 'asc' } });
+    return posts.map(toApiPost);
   }
 
   @Get(':id')
   async get(@CurrentUserId() ownerId: string, @Param('id', new ParseUUIDPipe()) id: string) {
     const post = await this.prisma.post.findFirst({ where: { id, ownerId } });
     if (!post) throw new NotFoundException();
-    return post;
+    return toApiPost(post);
   }
 
-  /** Optimistic concurrency: the update applies only if the stored revision still matches. */
+  @Post()
+  create(@CurrentUserId() ownerId: string, @Body(new ZodPipe(PostContentSchema)) body: PostContent) {
+    return this.planner.createPost(ownerId, body);
+  }
+
+  /** Full update from the post editor. */
+  @Put(':id')
+  update(@CurrentUserId() ownerId: string, @Param('id', new ParseUUIDPipe()) id: string, @Body(new ZodPipe(UpdatePostSchema)) body: UpdatePost) {
+    return this.planner.updatePost(ownerId, id, body);
+  }
+
+  /** Text-only change (caption, hashtags, location). */
   @Patch(':id')
-  async update(
+  patch(@CurrentUserId() ownerId: string, @Param('id', new ParseUUIDPipe()) id: string, @Body(new ZodPipe(PatchPostTextSchema)) body: PatchPostText) {
+    return this.planner.patchText(ownerId, id, body);
+  }
+
+  @Post(':id/cancel-schedule')
+  cancelSchedule(
     @CurrentUserId() ownerId: string,
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body(new ZodPipe(UpdatePostSchema)) body: UpdatePostBody,
+    @Body(new ZodPipe(RevisionSchema)) body: z.infer<typeof RevisionSchema>,
   ) {
-    const { revision, ...fields } = body;
-    const result = await this.prisma.post.updateMany({
-      where: { id, ownerId, revision, status: { notIn: ['publishing', 'removed'] } },
-      data: { ...fields, revision: { increment: 1 } },
-    });
-    if (result.count === 1) return this.prisma.post.findFirstOrThrow({ where: { id, ownerId } });
+    return this.planner.cancelSchedule(ownerId, id, body.revision);
+  }
 
-    const current = await this.prisma.post.findFirst({ where: { id, ownerId }, select: { revision: true, status: true } });
-    if (!current) throw new NotFoundException();
-    if (current.status === 'publishing') throw new ConflictException({ message: 'Post is being published', status: current.status });
-    throw new ConflictException({ message: 'Post was changed elsewhere', revision: current.revision });
+  @Post(':id/remove')
+  remove(
+    @CurrentUserId() ownerId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodPipe(RevisionSchema)) body: z.infer<typeof RevisionSchema>,
+  ) {
+    return this.planner.removePost(ownerId, id, body.revision);
   }
 }
