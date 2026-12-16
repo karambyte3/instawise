@@ -1,55 +1,33 @@
-# Instagram Feed Planner — Project specification
+# InstaWise — Product and engineering specification
 
-**Status:** Planning / Proof of Concept • **v0.3** • 5 December 2026
+**Version:** 0.4 | **Date:** 16 December 2026 | **Status:** implementation baseline, with explicit validation gates
 
-**Product name:** InstaWise (see §18 for naming convention and brand risk)
-
-> **v0.3 changes (5 Dec 2026):** all open product decisions resolved (OQ-1 to OQ-7, PoC fallbacks); consistency fixes (original order, `media_product_type` request handling, §1 goal wording); timezone acceptance criterion added; Instagram brand-guideline risk for the name recorded; InstaWise kept with rename-safe rules (neutral bundle ID, one config value, no brand in data) (OQ-8); Figma UI Kit and design-system references added (§10).
-
-> **v0.2 changes (4 Dec 2026):** grid set to 3:4; publishing limit corrected to 50/24h; backend-free PoC token path added; API field coverage documented; Personal → Creator conversion made mandatory; `media_url` fallback and media caching added; ordering, pin limit, crop model and post status clarified; Calendar moved out of Settings; reconciliation signal order defined; manual mode, media handling, notification limit, Non-goals, Open questions, Decision log and naming convention added; product name set to InstaWise; §8 formatting fixed.
+Supersedes v0.3. Based on the original SPECS.md, PROJECT_STATUS.md audit and product decisions of 16 December. Product requirements below are authoritative; implementation defaults marked proposed may be adjusted after validation. No application code has been modified.
 
 ## 1. Product vision
 
-A personal mobile application for photographers to preview and plan an Instagram profile before publishing. The primary goal is to evaluate the next upcoming posts (typically about 9, i.e. 3 grid rows), visual composition and colour consistency, while reproducing the complete Instagram profile as faithfully as possible. With 3:4 thumbnails a phone screen shows roughly 4 rows (about 12 posts). **The number 9 is only a guideline (decided, OQ-1):** there is no limit on planned posts and no special 9-post marker in the UI; the grid shows everything. Initially for personal use, potentially shared with a brother. This is a planner, not a replacement social network.
+A mobile-first, multi-user Instagram feed planner for photographers and creators. Preview a faithful three-column 3:4 profile grid, plan photos, carousels and Reels, and publish now or automatically at a chosen time. Nine upcoming posts is a guideline, not a limit or UI marker. This is not a social network.
 
-The app must be fully usable **without** an Instagram connection (manual profile mode); Instagram import is an enhancement, not a prerequisite.
+Primary delivery is an HTTPS PWA, usable by opening a link without installing anything. Home-screen installation is optional. Keep React Native/Expo compatibility where practical for future native apps. Instagram login is mandatory; one professional Creator or Business profile per user initially. No standalone manual profile mode. Manual overrides for unsupported profile fields remain available.
 
 ## 2. Release roadmap
 
-### v1.0 — MVP (agreed)
+### v0.5 — Private Beta
+- Owner and three invited friends; use permitted Meta tester roles or approved access.
+- PWA, Instagram OAuth, isolated accounts, real profile import and refresh.
+- Grid planning, post editor, drag-and-drop, virtual pin/archive, Highlights, calendar, settings and system theme.
+- Cloud persistence, media upload, cross-device sync, immediate and scheduled publishing of photos, carousels and Reels.
+- Publishing status, retry, reschedule, cancellation and success/failure notifications.
+- Usability observation and reliability tests before public launch.
 
--   iOS and Android, one codebase; Instagram profile import and refresh.
--   Manual profile mode: profile, Highlights and pinned state can be entered by hand when not connected or when the API does not provide them.
--   Complete profile preview, three-column 3:4 grid, planned photos, carousels and Reels.
--   Media selection from device, cover selection, non-destructive crop and positioning.
--   Context menus, explicit reorder mode, virtual archive and pinning.
--   Profile and Highlights preview and virtual editing.
--   Optional captions, hashtags, location, scheduled date/time; calendar.
--   Local persistence, offline editing, local reminders opening the relevant post.
--   Automatic matching of manually published posts where reliable, plus manual fallback.
--   Settings menu and automatic system light/dark theme.
-
-### v1.1 — follow-up release (agreed deferred scope)
-
--   Multiple Instagram accounts and profile switching.
--   Multiple independent grid variants per profile; duplicate, switch and compare variants.
--   Media Library: independent collection of ready-to-use photos/videos; select from library or phone when creating posts.
--   Manual export/import backup, including actual media files.
--   Exact ordering and prioritisation within this release remain open.
+### v1.0 — Public PWA
+All beta functionality, production hardening, accessibility and onboarding improvements, privacy policy, terms, deletion flow, approved Meta access, own compliant branding and domain, monitoring, backup/restore and support process.
 
 ### Later releases
+Native iOS/Android store distribution; multiple Instagram profiles per user; multiple independent grid variants; Media Library; user-facing ZIP backup/export; optional colour analysis. Exact ordering not committed.
 
--   Automatic scheduled publishing via Instagram API, explicitly deferred; not required for v1.0 or committed to v1.1.
--   Possible colour analysis and other advanced planning features (not committed).
-
-### Non-goals for MVP
-
--   No colour filters or full photo editor.
--   No Stories creation, import or playback.
--   No comments, likes, DMs or any other social interaction.
--   No automatic publishing.
--   No cloud sync between devices; no user accounts of our own.
--   No writes to Instagram of any kind (read-only API use).
+### Non-goals
+Stories, likes/comments/DMs, full photo editor or filters, automatic changes to real pins/archive/order/Highlights, standalone manual profiles, full offline editing, microservices, native store release in beta or v1.0.
 
 ## 3. Profile screen
 
@@ -71,7 +49,7 @@ Replicate the user's current Instagram profile layout using the supplied Figma d
 | Pinned state | Manual (no pinned field found in IG Media reference) |
 | Tagged tab | To verify in PoC. If not available: the tab icon stays (visual fidelity) and opens an empty state "Not available from Instagram" (decided, 5 Dec 2026) |
 
-Unsupported fields are configured manually and clearly marked as local in Settings.
+Unsupported fields are configured manually and clearly marked as manually configured in Settings.
 
 ## 4. Grid behaviour
 
@@ -92,12 +70,12 @@ Unsupported fields are configured manually and clearly marked as local in Settin
 -   Reorder grid opens an explicit editing mode with drag and drop for both imported and planned posts. Done commits; Cancel discards changes. **No step-by-step undo/redo in MVP (decided, OQ-5)**; Cancel is the only way back. All rearrangements are virtual and never modify Instagram.
 -   Virtual pin/unpin and archive/unarchive apply locally; archived posts disappear from preview and remain accessible in Settings > Archive.
 -   **Maximum 3 pinned posts**, matching Instagram. Pinning a 4th prompts the user to unpin one.
--   **Planned posts can be pinned (decided, OQ-3).** A pinned planned post is shown at the top with the other pins; its scheduled date and reminder stay unchanged. Pinning in Instagram is done manually after publishing.
+-   **Planned posts can be pinned (decided, OQ-3).** A pinned planned post is shown at the top with the other pins; its scheduled date and publishing job stay unchanged. Pinning in Instagram is done manually after publishing.
 -   Real pinned state is entered manually (see §3).
 
 ### Grid decisions
 
-All grid decisions (OQ-2 to OQ-5) were resolved on 5 Dec 2026; see §16 and §17.
+The original grid decisions remain in force. A virtual archive or pin does not cancel or reschedule a publishing job. Explicitly confirm schedule changes before committing reorder; reject changes to posts already publishing. Moving between dated and undated groups must not silently assign or remove dates.
 
 ## 5. Create/edit post
 
@@ -113,77 +91,43 @@ Crop/transform settings are stored separately from source files; originals are p
 
 ### Media handling
 
--   **HEIC is converted to high-quality JPEG on import (decided, OQ-7).** The app stores only the JPEG copy; the device original is untouched.
+-   **HEIC is converted to high-quality JPEG on import (decided, OQ-7).** Store the high-quality JPEG as the working source; the device original is untouched. Preserve uploaded source assets separately from generated derivatives.
 -   Live Photos: use the still image only in MVP.
--   Handle iOS "limited photo access" (user selected only some photos).
--   Large videos: show size, warn on low device storage, avoid duplicate copies.
+-   Use browser file selection and handle permission denial, cancellation and unsupported formats.
+-   Large videos: show size, show upload progress and enforce storage limits, avoid duplicate copies.
 -   **Limits follow Instagram (decided, OQ-10):** the app does not allow anything Instagram would reject (carousel slide count, Reel length, formats). Exact values are verified in the PoC and kept in one config file so they can be updated when Instagram changes them.
 
 ## 6. Highlights
 
 Display Highlights with titles, covers and horizontal scrolling consistent with the reference design. Highlights are **entered manually** in MVP, because the API does not expose them. Allow virtual creation, removal, title/cover editing and reorder, without writing to Instagram. Story playback/import and editing story contents are out of scope (see Non-goals).
 
-## 7. Calendar and notifications
+## 7. Calendar, scheduling and notifications
 
-Calendar is a **main screen** (own route/tab), also linked from the Settings menu. It displays planned posts as thumbnails by date and allows editing schedules directly; changes update grid order (see §4). Dates are optional.
+Calendar is a main route and accessible from Settings. Dates are optional. Grid and calendar share the same schedule. Store UTC instant plus original IANA timezone; 19:00 Europe/Sofia remains fixed to that timezone when travelling. Show local-time hint when different. Validate ambiguous/nonexistent daylight-saving times.
 
-Use local notifications at the scheduled time; tapping opens the specific planned post via deep link so the user can inspect media and copy the caption for manual publishing. Reschedule/cancel reminders when dates change, a post is removed or marked published. Request OS notification permissions and handle denial gracefully. No automatic publishing in MVP.
+Publish now requires explicit confirmation. Scheduled publishing runs on the server even when the browser or phone is closed. Show draft, scheduled, publishing, published and failed states; allow reschedule/cancel before execution, retry safely after failure. Cancellation returns to draft; removal is separate. Do not promise cancellation once an external publish request has started.
 
--   iOS keeps a limited number of pending local notifications per app (about 64). Not an issue for 10–15 posts, but schedule only upcoming reminders and re-sync on app start.
--   Store timestamps in UTC plus the IANA timezone of creation.
--   **Timezone policy (decided, OQ-6):** a scheduled time is fixed to the timezone it was created in. Example: 19:00 Europe/Sofia stays 19:00 Sofia time; when travelling to London the reminder fires at 17:00 local time. The calendar shows the time in the post's own timezone, with local time as a hint when they differ.
+Persist in-app success/failure notifications with links to the relevant post. Web Push is an optional delivery channel with consent and feature detection; on unsupported browsers or denied permissions, in-app history remains available. Test installed iOS PWA push separately. Notifications never determine whether publishing runs.
 
-## 8. Instagram sync and reconciliation
+## 8. Instagram integration and reconciliation
 
-### Account and API
+Use official Instagram API with Instagram Login. One Meta app ID/secret on backend; individual user authorization and tokens. Personal accounts must convert to Creator or Business. Verify current permission names, access levels, redirect configuration and review requirements against official Meta documentation before implementation. Candidate scopes: instagram_business_basic and instagram_business_content_publish; validate before requesting.
 
--   Use the official Instagram API with Instagram Login (graph.instagram.com), read-only for MVP. The Basic Display API was retired.
--   **Conversion from Personal to a professional Creator account is mandatory**: the API only serves professional (Business or Creator) accounts.
--   Create a Meta developer app and configure Instagram business login. Keep the app in development mode; the user and the brother are added as app roles/testers. Validate whether app review is needed for this use.
+Server handles OAuth callback, code exchange, long-lived token exchange and scheduled refresh; store encrypted token and expiry, detect revocation, prompt reconnect. Never expose tokens or app secret to client. Development dashboard token is a temporary PoC mechanism only, not beta login.
 
-### Tokens
+Request profile fields from §3 and media fields id, media_type, media_product_type, media_url, thumbnail_url, permalink, timestamp, caption, is_shared_to_feed, children. Paginate and upsert by remote ID scoped to account. Retry without confirmed unsupported optional fields, not on arbitrary errors. VIDEO without media_product_type defaults to Reel with manual override; non-feed Reels appear only in Reels tab. Missing media_url falls back to thumbnail_url then permalink (link, not image). Cache permitted media promptly because CDN URLs expire; respect Meta retention and deletion rules. Preserve manual overrides and plans on partial sync. Verify Tagged, carousel children, real order, cover and crop behavior.
 
--   Business login gives a short-lived token (1 h); exchanging it for a long-lived token requires the app secret and must happen server-side.
--   **PoC path without backend:** generate a long-lived token (60 days) for each tester account in the App Dashboard, store it in secure storage, and refresh it from the app via `refresh_access_token` (allowed when the token is at least 24 h old and not expired; refresh does not need the app secret). Refresh automatically on app start when older than ~7 days.
--   A minimal backend is needed only for a real in-app OAuth flow (see §10).
+For automatic publishing use returned remote media ID to reconcile and suppress duplicate planned cells. For posts published outside the app, compare normalized caption, time window, media type/children and perceptual image hash in that order; ambiguous matches require confirmation. Keep manual Mark as published / Remove from plan; cancel any pending job before manual completion. Preserve plan data on errors. Token failure blocks publishing and prompts reconnect; no fallback to unauthenticated manual mode.
 
-### Media import
+## 9. Settings and account lifecycle
 
--   Fields to request: `id`, `media_type`, `media_product_type`, `media_url`, `thumbnail_url`, `permalink`, `timestamp`, `caption`, `is_shared_to_feed`, `children`. If a field is not supported with Instagram Login, the request may fail as a whole: drop that field and retry, so one unsupported field never blocks the import.
--   Reels report `media_type = VIDEO`; detect Reels via `media_product_type`. PoC check: confirm `media_product_type` is returned with Instagram Login. **Fallback (decided):** if it is not returned, every imported video is treated as a Reel; the user can change the type from the context menu.
--   Reels with `is_shared_to_feed = false` appear only in the Reels tab, not in the grid.
--   **`media_url` is optional** (since July 2026 it may be omitted, e.g. for video with copyrighted audio). Fall back to `thumbnail_url`, then `permalink`.
--   **Download imported images into the local cache immediately**; CDN URLs expire, so never rely on stored links alone.
--   Validate pagination, carousel children, Reel covers/playback and the Tagged tab.
+Hamburger menu: account/reconnect/disconnect, refresh, manually configured profile fields, Archive/restore, Calendar, notification preferences, storage/cache, system theme, logout and account deletion. Clear cache without deleting planned sources. Logout clears session and private client cache, not scheduled jobs; disconnect explicitly pauses/cancels future jobs and removes credentials as permitted. Explain the distinction. Reconnect does not silently resume cancelled jobs.
 
-### Reconciliation
+## 10. Architecture and technology
 
--   Preserve imported IDs, actual ordering and local overrides separately.
--   On refresh, detect newly published posts and try to match them against planned items.
--   Matching signals in priority order:
-    1.  Normalised caption (the user copies it from the app when publishing).
-    2.  Time window around the scheduled time.
-    3.  Media type and number of carousel children.
-    4.  Perceptual image hash (secondary; Instagram may transform files).
--   Confirmed matches move the post to `published` and remove duplicate display. Ambiguous matches go to `published_pending_match` and require user confirmation; plans are never silently deleted. Manual Mark as published / Remove from plan stays available.
+Approved: React Native + Expo + TypeScript, Expo Router, Zustand; NestJS REST API, PostgreSQL, Prisma, Redis + BullMQ, Cloudflare R2, Swagger/OpenAPI, Docker. Modular monolith, not microservices. Reuse existing UI, domain functions and tests. API and worker may run as separate processes from the same backend codebase. Proposed module boundaries: Auth, Users, Instagram, Profiles, Media, Planner, Publishing, Notifications. Use migrations and typed DTO validation. PostgreSQL is authoritative; Redis is queue infrastructure, not the only record of scheduled jobs. IndexedDB is disposable per-user cache; online-first, no offline writes in first release. Re-fetch on reconnect; prevent stale concurrent updates using versions or equivalent.
 
-### Offline and failures
-
--   Offline: show the cached profile and allow editing plans; refresh when connectivity returns. Local data is authoritative for plans; cross-device sync is not committed.
--   Handle expired tokens, revoked access, failed downloads, rate limits and partial refreshes without destroying local plans. On token failure the app falls back to manual mode with the last cached profile.
-
-## 9. Settings
-
-Top-right hamburger menu inspired by Instagram. Include Instagram account connection/disconnection and refresh, manually configured profile fields, Archive with restore, link to Calendar, notification settings, storage/cache management and system theme information. Follow OS light/dark setting automatically; no separate theme switch in MVP. Later add profile switching, Media Library, backup and publishing settings. Cache clearing must not remove planned originals.
-
-## 10. Technical proposal (not final)
-
--   React Native + TypeScript + Expo; Expo Router for navigation; Zustand for UI state; SQLite for durable metadata; Expo Image Picker, Expo Video, filesystem and notifications APIs. Evaluate compatible gesture/reorder libraries (e.g. Gesture Handler/Reanimated).
--   Use app-owned durable media copies rather than temporary picker URIs; separate imported cache from planned media.
--   **No backend for PoC** (Dashboard token path, §8). A minimal Node.js/TypeScript backend is needed later only for in-app OAuth token exchange. Never embed the Meta app secret in the mobile bundle. Use secure storage for tokens.
--   No scheduled publishing backend or paid cloud storage needed for MVP planning/reminders.
--   Expo Go for early tests where supported; development builds for unsupported native capabilities. Android APK and iOS installation/distribution to be evaluated; do not assume unrestricted iOS sideloading.
--   Design system: reusable components and tokens for colours, spacing, typography, icons, theme and grid layout (3:4 cells), based on the design references below.
+PWA: manifest, icons, service worker, HTTPS, install guidance, mobile Safari/Chrome and desktop support. Cache static assets; never share private responses between users. Verify Expo web compatibility for touch reorder, file picker, video and crop. Use accessible controls and keyboard alternatives. Preserve system light/dark theme. Do not introduce SQLite as a second authoritative database.
 
 ### Design references (supplied 5 Dec 2026)
 
@@ -198,138 +142,128 @@ Notes and checks before reuse:
 -   The docs site states it is unofficial and not endorsed by Instagram/Meta; it lists no licence and no linked Figma file. Check the licence in its GitHub repository before copying anything.
 -   Check the Figma Community file's licence on its page (the page could not be read automatically).
 -   The UI Kit may still show a square profile grid; the app uses **3:4** cells regardless (§3).
--   **Font: Instagram Sans (decided, 5 Dec 2026).** The app is strictly personal and will never be published, so Instagram Sans is bundled for maximum visual fidelity. Font files are added locally to the project (`assets/fonts/`) and loaded via the font config; system font (SF Pro / Roboto) is the fallback only if a file fails to load. If the app is ever published or shared publicly, the font licence must be re-checked first.
+-   **Font:** use system fonts or an appropriately licensed alternative for shared builds. Do not distribute Instagram Sans without verified permission.
 -   Do not bundle Instagram logos or the camera icon; use own icons for brand marks (see brand risk, §18).
 -   Extract tokens (colours light/dark, spacing, font sizes, radii) into one tokens file in PoC step 2.
 
-### Proposed domain model
 
--   **Profile:** local ID, Instagram account ID (optional; null in manual mode), profile metadata, per-field source (api/manual), sync status.
--   **MediaAsset:** local ID, source URI/path, media type, dimensions, duration, optional remote ID, metadata.
--   **Post:** ID, profile ID, origin (`planned` | `imported`), status, ordered media IDs, caption, hashtags, location, scheduled timestamp (UTC) + timezone, remote post ID, `feedCrop` (aspect + transform per media item), `gridCrop` (3:4 transform), cover (frame time or cover asset ID + its grid crop).
-    -   Status values: `draft` (no date) | `scheduled` | `published_pending_match` | `published` | `removed`.
-    -   Archive and pin are **not** statuses; they are local overrides in GridVariant.
--   **GridVariant:** ID, profile ID, ordered overrides for imported posts, manual order of unscheduled posts, virtual pins (max 3) and archive overrides. Original imported order is derived from imported timestamps, unless the user corrected it once by hand (§4); in that case the corrected order is stored as the original. MVP has one default variant; later multiple.
--   **Highlight:** ID, profile ID, title, cover, order, optional remote ID.
--   **Reminder:** post ID, scheduled time, OS notification ID.
--   Keep credentials outside the normal database and exports. Use migrations and stable IDs. Model is a proposal, not a fixed schema.
+
+### Domain model (proposed schema)
+- User: stable internal ID, account lifecycle, timestamps.
+- InstagramConnection: user ID, unique remote account ID, encrypted token, expiry, scopes, connection state.
+- Profile: owner ID, remote account ID, metadata, field sources, sync state.
+- MediaAsset: owner ID, object key, type, dimensions, duration, size, checksum, source/derivative role, upload state.
+- Post: owner/profile ID, origin, status, ordered media, caption, hashtags, location, UTC schedule + IANA timezone, feedCrop, gridCrop, cover, remote ID, revision.
+- GridVariant: one per profile initially; original imported order, simulated overrides, manual draft order, virtual pins (max 3), archive.
+- Highlight: profile ID, title, cover, order.
+- PublishAttempt: post ID, revision, idempotency key, container IDs, remote media ID, timestamps, error and retry state.
+- Notification and PushSubscription: owner, event, delivery/read status, endpoint metadata.
+- Session and durable scheduling/outbox records as needed. Archive/pin are not post statuses; manual-match ambiguity is a separate reconciliation flag.
+
+### Media storage (implementation defaults)
+Private R2 bucket, scoped object keys, authorized short-lived upload/download URLs, server validation of size/type and actual content, upload completion verification. Preserve originals and separate thumbnails, crops and publish-ready derivatives. HEIC working copy is JPEG; do not modify device original. Use compatible browser or server conversion and verify output. Only grant Meta temporary fetch access to required publish-ready assets; URL lifetime must cover ingestion and processing, then expire. No permanently public user bucket. Clean abandoned uploads and unreferenced objects with a documented grace period; never delete assets referenced by active jobs. Define storage quotas and retention before beta, with visible errors rather than silent deletion.
 
 ## 11. Future backup
 
 ZIP containing actual planned JPEG/PNG/video files and versioned JSON metadata: posts, dates, captions, hashtags, locations, crop/cover settings, grid order, virtual archive/pins, manual profile fields and app settings. Export to user-selected Files/iCloud/Drive; restore on another device. Do not export tokens/passwords; reconnect Instagram and refresh published content. Validate archive contents and handle missing/corrupt files. Size roughly equals media size. Deferred from MVP.
 
-## 12. Future automatic publishing
+## 12. Publishing engine
 
-User wants to prepare 10–15 posts in one session and publish consistently over the following week, but explicitly chose reminders for now. Later: server-side scheduler, persistent jobs, media hosting, token refresh, retries, idempotency, status and error reporting. Proposed Node.js, Supabase and Cloudflare R2 are options only. Server-side jobs should work with the phone off. Meta documentation currently states a limit of **50 API-published posts per account per rolling 24 hours** (previous note of 100 was wrong); re-verify fees, quotas, supported publishing types and permissions before development. Hosting/storage costs depend on actual providers and usage.
+1. Validate ownership, connection, media readiness, supported type/format, caption and account quota. Verify exact API constraints, including carousel count, Reel length, location and cover support; keep limits in configuration. Historical 50/24h figure is not a verified current limit; query official limit endpoint where supported.
+2. Save schedule and revision durably in PostgreSQL; enqueue through a recoverable outbox or equivalent. Worker claims due job atomically; stale revisions and cancelled jobs are no-ops.
+3. Generate publish-ready media; create Instagram containers (carousel children then parent), persist creation IDs, poll processing state with bounded backoff; publish only after ready.
+4. Persist remote media ID and result, refresh profile, emit notification. Never mark published merely because a container was created.
+5. Retry transient failures with bounded exponential backoff and rate-limit handling. Permanent validation/auth failures require user action. On ambiguous publish response, reconcile against Meta before retrying; never blindly republish. If outcome cannot be verified, flag for manual resolution.
+6. Recover after worker/Redis/server restart from database; alert on overdue jobs. Serialize conflicting publishing operations per account and define tie-breaking for identical timestamps. Show delays/failures rather than claiming exact delivery guarantees.
 
-## 13. Proof of concept and implementation sequence (proposed)
+Location and crop options must reflect actual API capability; unsupported options must be clearly marked preview-only or disabled, not silently dropped. No API writes other than explicitly authorized publishing and required connection lifecycle operations.
 
-Steps 1 and 2 can run in parallel thanks to manual mode.
+## 13. Implementation sequence
 
-1.  Convert to Creator account, create the Meta app, get a Dashboard token, and import on the real account. Document supported/unsupported fields and media, and run the PoC checks: `media_product_type` with Instagram Login, API order vs real profile order, Tagged tab, grid crop adjustability, `media_url` omissions.
-2.  Create the Expo project and tokens derived from the Instagram UI Kit 4.0 (§10); build static profile/3:4 grid with mock data and manual profile mode.
-3.  Add SQLite, durable media storage, post editor (feed + grid crop) and previews.
-4.  Integrate profile import, media caching, offline cache and refresh.
-5.  Implement contextual menus, reorder, pin/archive and reconciliation.
-6.  Implement Highlights, calendar, reminders and settings.
-7.  Test iOS/Android, offline/restart behaviour, permission denial, limited photo access, token expiry, large media and sync failures.
+Phase 0 — Audit actual local working tree, branch, commit, uncommitted changes, current token integration, dependencies and tests. Preserve changes; do not reset to stale audit commit. Record actual status and update CLAUDE.md if needed. Rotate any exposed credentials. Run baseline tests and web build.
 
-## 14. MVP acceptance checklist
+Phase 1 — Backend foundation: Docker Compose, NestJS modules, Prisma/PostgreSQL, Redis, config validation, Swagger, CI, health checks, session security and ownership tests.
 
--   Profile visually matches the supplied reference, including system theme and **3:4 center-cropped grid thumbnails** (carousel = first slide, Reel = cover).
--   App works fully in manual mode without an Instagram connection.
--   Imported and planned posts are clearly distinguishable without compromising preview.
--   Photos/carousels/Reels survive restart and offline editing; covers, feed crops and grid crops persist.
--   Long press opens contextual menu; drag and drop only after selecting Reorder; Done/Cancel work.
--   Imported order is preserved separately; virtual pins (max 3), archive and reorder never change Instagram; simulated layouts are flagged.
--   Scheduled reorder and calendar remain consistent (date = order); reminders open the correct post and update on edits.
--   Reminders fire at the scheduled time in the post's own timezone, also after a device timezone change.
--   New real posts reconcile without duplicates when matching succeeds; ambiguous matches ask; manual fallback available.
--   Imported media is cached locally and survives expired CDN URLs and missing `media_url`.
--   Highlights can be visually planned without import.
--   No secrets embedded in client or exported; no automatic publishing in MVP.
+Phase 2 — Instagram OAuth and import PoC: real professional account, tester access, refresh, pagination, fields and fallbacks; document current API limits. Test one photo, carousel and Reel publishing early on an explicitly authorized test account; do not publish real content without confirmation.
 
-## 15. Instructions for future AI/development sessions
+Phase 3 — PWA shell and cloud planner: reuse profile UI; manifest/service worker; authenticated API, uploads, editor, crops, reorder, virtual pin/archive, Highlights, calendar and settings.
 
-Treat this file as the current product baseline. Preserve agreed decisions (see Decision log, §17) and distinguish proposed implementation details from requirements. Do not expand MVP with deferred features or Non-goals without user approval. Ask targeted questions for open items in §16; validate API capabilities with official documentation and a real account before promising support. Prioritise visual fidelity, offline reliability, safe local simulations and reusable architecture. Update this file, the Open questions and the Decision log as decisions change. Figma and design-system references were supplied on 5 Dec 2026 (§10); their licences are not yet verified. No code, API credentials or working prototype has yet been supplied or verified.
+Phase 4 — Publishing worker: durable schedules, publish-now, retries, cancellation, reconciliation, notification history and optional push. Test restart, race conditions and ambiguous responses.
 
-## 16. Open questions
+Phase 5 — Deploy private beta; invite three friends after Meta access is confirmed. Observe each planning three posts without coaching; record friction, time to completion, errors and feedback with consent. Fix blockers and repeat tests.
 
-Owner of all open questions: Stefan.
+Phase 6 — Public launch gates: review/permissions, compliant brand, privacy/deletion, production security, monitoring, restore drill, mobile/browser testing and cost review. Release v1.0 only after gates pass.
 
-| ID | Question | Current default |
+## 14. Acceptance checklist
+
+- HTTPS link works without installation; optional home-screen installation; mobile and desktop layouts, accessible touch/keyboard controls.
+- Instagram login required; separate users cannot access each other's records, media, jobs or cache. Token expiry/reconnect and logout tested.
+- Three-column 3:4 grid; carousel first slide, Reel cover; imported/planned distinction; system theme; unsupported fields manually configurable.
+- Media, crops, covers and plans survive browser restart and synchronize across devices. No full offline editing; connection loss is explicit.
+- Reorder only in explicit mode; Done/Cancel; date swaps update calendar and jobs atomically; no silent date changes. Simulated imported order flagged; max three pins; archive/restore.
+- Calendar and publishing use original timezone, including travel and DST. Phone-off publishing verified.
+- Immediate and scheduled photo/carousel/Reel publishing tested with permitted accounts; failed, cancelled, rescheduled and ambiguous jobs handled without duplicates.
+- Imported media fallback, pagination and manual reconciliation tested; Highlights remain virtual.
+- Notifications show real success/failure; denied push permission does not block publishing.
+- Server restart and queue loss recovery, backups and restoration, quota handling, upload failure, security isolation and account deletion tested.
+- No secrets in client, repository, logs or exports; no unlicensed assets in shared builds.
+
+## 15. Security, privacy and operations
+
+Proposed implementation defaults: HTTPS everywhere; secure HttpOnly session cookies, SameSite and CSRF protection appropriate to OAuth flow; OAuth state validation and PKCE where supported; strict redirect allowlist; session rotation and expiry. Enforce ownership server-side on every query, mutation and signed URL. Encrypt Instagram tokens at rest using authenticated encryption and keys outside database; rotate keys and redact logs. Least privilege, rate limiting, input validation, dependency scanning and secret management. PostgreSQL/Redis not publicly exposed. Restrict admin access; avoid sensitive data in telemetry.
+
+Document GDPR-relevant data handling, retention, subprocessors, access/deletion requests, Meta deauthorization and data deletion callback/instructions as required. Delete account data, objects, credentials and jobs with documented backup expiry; prevent future publishing immediately. Verify obligations before public release. Never collect Instagram passwords.
+
+## 16. Hosting and deployment
+
+Beta preference: near-zero cost. Cloudflare Pages for static PWA, Cloudflare DNS/TLS, Oracle Cloud Always Free VPS if capacity and terms permit, R2 for media, GitHub Actions for CI. Docker Compose on one VPS for API, worker, PostgreSQL and Redis. Use persistent volumes, restricted firewall, reverse proxy, HTTPS API, health checks, uptime/error alerts and encrypted offsite backups. Verify ARM image compatibility. Free capacity, quotas and idle reclamation are risks; free tier is not a reliability guarantee. Set usage alerts and spending limits where available. If unavailable or unreliable, use paid Hetzner or equivalent VPS; prior rough estimate 6–19 EUR/month for paid setup is not a quote. Verify actual region, prices, domain and storage usage before purchase. Public launch requires reliable hosting and tested recovery, not necessarily a particular vendor.
+
+## 17. Validation gates and decision log
+
+Agreed 16 Dec: PWA first; mandatory Instagram OAuth; one profile per user initially; online-first cloud source of truth; automatic publishing in private beta; three friends; approved stack in §10; modular monolith; native stores and advanced planning deferred; low-cost hosting preference. Earlier grid, crop, timezone, Highlights and reconciliation decisions remain unless explicitly superseded here.
+
+Outstanding validation (not blockers to starting foundation): current local code audit; Meta tester access and review/business verification requirements; supported API fields and limits, publishing formats, crop/cover/location capabilities; browser compatibility; free VPS availability; storage quotas/retention and backup targets; public name/domain and asset licences. Security mechanisms, outbox, upload strategy and operational details in this document are proposed engineering defaults, not separately approved product decisions.
+
+## 18. Naming and handoff instructions
+
+InstaWise is a working name only. Before public sharing/review, verify Meta brand rules and select compliant independent branding. Keep neutral bundle ID com.kalenderov.feedplanner, scheme feedplanner:// for future native builds, and one brand config value; avoid brand-dependent data keys. Existing repository instawise and @instawise/* may remain until rename. Do not ship Instagram logos or unlicensed fonts. Use HTTPS links for PWA.
+
+Development agent: treat this as the replacement for docs/SPECS.md v0.3; preserve existing work, inspect actual local repository first, report discrepancies and propose incremental changes. Do not rewrite working UI or upgrade dependencies without reason. Do not treat the 4 Dec commit d2710c3 as current: PROJECT_STATUS.md explicitly excludes the local working tree. User reports a newer token integration, not independently verified. Update project status after each phase, record tests and unresolved issues. Do not expose credentials, deploy paid resources or publish test content without appropriate authorization. Ask only for decisions that materially affect scope or block progress.
+
+## 19. Audit findings and open questions (added 16 Dec 2026)
+
+Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as supplied and are unchanged. Details: `PROJECT_STATUS.md` (current state) and `docs/IMPLEMENTATION_PLAN.md` (phases). Items below are **open** until Stefan decides; record each answer in the relevant section, in this table and in the decision log below.
+
+### 19.1 Conflicts with the Instagram publishing API (Meta docs read 16 Dec 2026, not yet tested on a real account)
+
+| ID | Spec says | Meta documentation says | Proposed default |
+|---|---|---|---|
+| OQ-11 | Feed crop aspects 4:5, 1:1, 1.91:1 **and 3:4** (§5) | Published images must be within **4:5 to 1.91:1**; 3:4 (0.75) is outside that range | Keep 3:4 for preview only; block publishing a 3:4 feed crop with a clear message (or auto-switch to 4:5 with confirmation) |
+| OQ-12 | Carousel limit follows Instagram (§5); `instagramLimits.json` has 20 | API carousels: **max 10** children; Reels cannot be carousel items | Enforce 10 for publishable carousels |
+| OQ-13 | Location is free text (§5) | API takes `location_id` (a Facebook Page ID with location data); not supported on carousel items | Location stays preview-only until a location search is proven to work with Instagram Login |
+| OQ-14 | Reel length follows Instagram; config has 180 s | API Reels: 3 s – 15 min, MP4/MOV, max 300 MB, 23–60 fps | Use API values once tested in Phase 2 |
+| OQ-15 | Grid crop adjustable for photos (§5); config `photoGridCropAdjustable: true` | No API parameter for a photo's 3:4 grid thumbnail; Reels have `cover_url` / `thumb_offset` | Lock photo/carousel grid crop to center for publishable posts (the existing §5 fallback) |
+| OQ-16 | Publishing limit "historical 50/24h" (§12) | Same page says **100** (rate-limit section) and **50** (carousel section) | Read `content_publishing_limit` at runtime; never hard-code |
+| OQ-17 | Three friends via "permitted Meta tester roles" (§2) | Standard Access works for accounts with a role on the app; serving accounts you do not own appears to need Advanced Access via App Review (privacy policy URL, screencast per permission) | Verify in Phase 2 that the friends can log in as app testers in development mode before inviting them |
+| OQ-18 | Video publishing (§12) | Resumable upload is documented only for Facebook Login apps; Instagram Login publishes from a public `video_url` | Presigned R2 URL with enough lifetime; test early in Phase 2 |
+
+### 19.2 Internal gaps in v0.4
+
+| ID | Gap | Proposed default |
 |---|---|---|
-| OQ-1 | ~~Is "next 9 posts" a product rule?~~ Resolved: guideline only, no limit, no UI marker | Closed (5 Dec 2026) |
-| OQ-2 | ~~Where do unscheduled planned posts sit?~~ Resolved: above scheduled posts, manual order, "no date" marker | Closed (5 Dec 2026) |
-| OQ-3 | ~~Can a planned post be pinned?~~ Resolved: yes; shown with pins, date and reminder unchanged | Closed (5 Dec 2026) |
-| OQ-4 | ~~Imported post dragged among planned posts?~~ Resolved: allowed as simulation, layout flagged | Closed (5 Dec 2026) |
-| OQ-5 | ~~Undo/redo in reorder mode?~~ Resolved: Cancel only in MVP | Closed (5 Dec 2026) |
-| OQ-6 | ~~Timezone/travel policy?~~ Resolved: time fixed to the timezone it was scheduled in | Closed (5 Dec 2026) |
-| OQ-7 | ~~HEIC handling?~~ Resolved: convert to high-quality JPEG on import | Closed (5 Dec 2026) |
-| OQ-8 | ~~Final app name?~~ Resolved: start with InstaWise despite brand risk; rename later if needed, with neutral IDs (§18) | Closed (5 Dec 2026) |
-| OQ-9 | PoC checks: `media_product_type` with Instagram Login, API order vs real order, Tagged tab, grid crop adjustability | Verify in PoC step 1. All fallbacks decided (§3, §4, §5, §8); only the facts remain to test |
-| OQ-10 | Exact formats, carousel limits and video constraints | Verify in PoC; policy decided: follow Instagram limits (§5) |
+| OQ-19 | "Cancellation returns to draft" (§7), but `draft` meant "no date" and dates must never be silently removed (§4) | Cancel asks for confirmation and moves the post to the undated group; or keep the date with auto-publish off (needs a new state). Decision needed |
+| OQ-20 | Can a dated post be published manually (reminder-style), or does every date mean auto-publish? v0.3 local reminders are gone | Every date means auto-publish; Mark as published stays for posts published outside the app |
+| OQ-21 | Mandatory Instagram login and no manual profile mode (§1), but development and automated tests need data without a real account | Dev-only fixture login behind a server flag that is off in production; existing mock data becomes test fixtures |
+| OQ-22 | Separate PWA host (Cloudflare Pages) and API host (VPS) with HttpOnly cookies (§15, §16) | Both on subdomains of one own domain from Phase 2 (OAuth redirect and same-site cookies need it); domain choice depends on the brand decision (§18) |
+| OQ-23 | "MVP" is still used in §4–§6 although releases are now v0.5 beta / v1.0 | Read "MVP" as "v0.5 private beta" |
+| OQ-24 | Repository layout for the backend (§10 says modular monolith, not where it lives) | Same repository: existing Expo app stays at the root, backend in `server/`, shared pure domain code extracted to a workspace package when the backend first needs it |
+| OQ-25 | Server-side HEIC conversion: common image libraries ship without HEIC decoding | Convert in the browser where supported (Safari); verify a server converter in Phase 2 before relying on it |
 
-## 17. Decision log
+### 19.3 Decision log additions
 
 | Date | Decision | Reason |
 |---|---|---|
-| 2026-12-04* | One codebase for iOS and Android (React Native + Expo, proposed stack) | Personal project, one developer, both platforms needed |
-| 2026-12-04* | Reminders instead of automatic publishing in MVP | Avoids server scheduler, media hosting and publishing permissions; user publishes manually |
-| 2026-12-04* | Instagram API is read-only in MVP; all grid edits are virtual | Planner must never change the real profile |
-| 2026-12-04* | Local data is authoritative for plans; no cloud sync in MVP | Offline reliability, no hosting costs |
-| 2026-12-04* | Multiple accounts, grid variants, Media Library and backup moved to v1.1 | Keep MVP small |
-| 2026-12-04* | No filters or photo editor; crops are non-destructive | Planner, not an editor; originals preserved |
-| 2026-12-04 | Grid thumbnails are 3:4 center crop | Instagram switched from 1:1 to 3:4 in January 2025 |
-| 2026-12-04 | Personal → Creator conversion is mandatory | API serves only professional accounts |
-| 2026-12-04 | PoC uses App Dashboard long-lived tokens, no backend | Dashboard tokens last 60 days and can be refreshed without the app secret; backend only needed for in-app OAuth |
-| 2026-12-04 | Highlights, category, links and pinned state are manual in MVP | Not exposed by the API; no separate validation needed |
-| 2026-12-04 | Manual profile mode is part of MVP | UI work not blocked by API validation; app works when token fails |
-| 2026-12-04 | Scheduled date is the single source of truth for planned post order | Removes conflict between grid reorder and calendar |
-| 2026-12-04 | Max 3 pinned posts in simulation | Matches Instagram, keeps preview realistic |
-| 2026-12-04 | Separate feed crop and grid crop in data model | Feed ratio and 3:4 grid thumbnail are different crops |
-| 2026-12-04 | Post status enum: draft / scheduled / published_pending_match / published / removed; archive and pin are overrides | Clear lifecycle for reminders and reconciliation |
-| 2026-12-04 | Calendar is a main screen, not a Settings page | Core planning tool |
-| 2026-12-04 | Reconciliation order: caption → time → type/children → image hash | Caption is copied from the app, so it is the strongest signal |
-| 2026-12-04 | `media_url` is optional; imported media cached locally at once | Field can be omitted since July 2026; CDN URLs expire |
-| 2026-12-04 | Publishing limit for future auto-publishing noted as 50 posts / 24 h | Corrected from 100 per current Meta docs |
-| 2026-12-04 | Product name is InstaWise; repo, organization and package namespace follow it (§18) | One consistent name from the start avoids later renames |
-| 2026-12-05 | Unscheduled planned posts sit above scheduled ones, in manual order, with a "no date" marker (OQ-2) | They will be published after the last dated post, so the preview stays accurate |
-| 2026-12-05 | Planned posts can be pinned; date and reminder stay unchanged (OQ-3) | Lets the user plan pins ahead; pinning in Instagram stays a manual step |
-| 2026-12-05 | Imported posts may be moved among planned posts as a flagged simulation (OQ-4) | Keeps creative freedom while making clear the layout is not reproducible |
-| 2026-12-05 | No undo/redo in MVP; Cancel only (OQ-5) | Simplest option; Cancel already covers mistakes in Reorder mode |
-| 2026-12-05 | Scheduled time is fixed to the timezone it was created in (OQ-6) | Posting time should match the audience (Bulgaria), not the traveller's location |
-| 2026-12-05 | HEIC converted to JPEG on import (OQ-7) | Works everywhere, ready for Instagram upload and future backup; less complexity |
-| 2026-12-05 | If the API has no Tagged data, the tab stays with an empty state | Keeps the profile visually identical to Instagram |
-| 2026-12-05 | "Next 9 posts" is a guideline only; no limit, no UI marker (OQ-1) | User wants to plan 10–15 posts per session; the grid shows everything anyway |
-| 2026-12-05 | If `media_product_type` is missing, all imported videos are treated as Reels, with manual override | New Instagram videos are Reels; manual fix covers exceptions |
-| 2026-12-05 | If API order differs from the real profile, the user corrects it once and it becomes the original order | Keeps the preview faithful without relying on unknown API behaviour |
-| 2026-12-05 | App enforces Instagram limits for carousels, Reels and formats; values kept in config (OQ-10) | Prevents planning posts that cannot be published; easy to update |
-| 2026-12-05 | Keep InstaWise for now despite Instagram brand-guideline risk (OQ-8) | Personal use in development mode; rename is cheap if needed later |
-| 2026-12-05 | Neutral bundle ID `com.kalenderov.feedplanner`, brand name in one config value, no brand in data names | Makes a future rename a 1–2 hour job without data loss |
-| 2026-12-05 | Instagram UI Kit 4.0 (Figma) + unofficial Instagram design-system site are the design references; 3:4 grid overrides them where needed | Reference finally supplied; grid must stay correct |
-| 2026-12-05 | Use Instagram Sans as the app font | Strictly personal project, never published; visual fidelity matters most. Re-check licence before any public release |
-
-\* Decided before v0.2; exact original date not recorded.
-
-## 18. Naming convention
-
-Use this convention when starting the project from scratch:
-
-| Item | Value |
-|---|---|
-| GitHub repository | `instawise` |
-| Product name | `InstaWise` |
-| Organization | `instawise` |
-| Package namespace | `@instawise/*` |
-| Bundle ID / application ID | `com.kalenderov.feedplanner` (neutral, permanent) |
-| Database file / deep-link scheme | `feedplanner.db` / `feedplanner://` (neutral) |
-
-**Brand risk (found 5 Dec 2026):** Instagram's brand guidelines say not to combine "Insta" or "gram" with your own brand; apps that use the Instagram API may only describe themselves as "for Instagram". This matters if the app is ever published, shared publicly or submitted for Meta app review; it may also affect the app name in the Meta developer dashboard. For private development-mode use the practical risk is low.
-
-**Decision (5 Dec 2026):** start with InstaWise; rename later if needed. To keep a later rename cheap (about 1–2 hours):
-
--   **Neutral bundle ID / application ID:** `com.kalenderov.feedplanner` (not tied to the brand). Changing it later would make the OS treat the app as a new one and lose local data, so it must never need to change.
--   **Brand name in one place only:** a single config value (e.g. `app.config.ts` / one constants file) used for the display name, titles and UI text.
--   **No brand name in data:** never use the brand in database file names, table names, storage keys, notification channel IDs or deep-link schemes. Use neutral names (e.g. `feedplanner.db`, scheme `feedplanner://`).
--   Easy to change later: display name, GitHub repo (GitHub redirects the old URL), Meta app name. Mechanical work: renaming `@instawise/*` packages and their imports.
+| 2026-12-16 | v0.4 replaces v0.3: PWA first, mandatory Instagram OAuth, multi-user, NestJS/PostgreSQL/Prisma/Redis/BullMQ/R2 backend, automatic publishing in private beta | Stefan's product decision of 16 Dec 2026 |
+| 2026-12-16 | Existing Expo app, domain logic, UI and tests are kept and adapted, not rewritten | Spec §10, §18 and Stefan's instruction |
+| 2026-12-16 | Client SQLite (step 3) is not kept as a store of record; its schema informs the Prisma schema | Spec §10: PostgreSQL is authoritative; no second authoritative database |
+| 2026-12-16 | Instagram Sans is no longer planned; system font stays (font files were never added) | Spec §10: no unlicensed fonts in shared builds |
