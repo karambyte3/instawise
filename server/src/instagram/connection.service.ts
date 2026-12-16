@@ -4,14 +4,11 @@ import { TokenCipher } from '../crypto/token-cipher.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { InstagramApi, MetaApiError, type IgProfile } from './instagram-api.js';
 
-/** Professional account types the publishing API serves (SPECS §1, §8). */
-const PROFESSIONAL = new Set(['BUSINESS', 'MEDIA_CREATOR', 'CREATOR']);
-/** Refresh tokens that expire within this window (they last about 60 days). */
-const REFRESH_WINDOW_MS = 20 * 24 * 3600_000;
-/** Meta refuses refreshes of tokens younger than 24 hours. */
-const MIN_TOKEN_AGE_MS = 24 * 3600_000;
-
-export class PersonalAccountError extends Error {}
+/**
+ * The login granted no Instagram professional account: a personal account, a professional
+ * account not chosen in the login dialog, or (user token configurations) one not linked to a Page.
+ */
+export class NoInstagramAccountError extends Error {}
 
 /**
  * Instagram connection lifecycle (SPECS §8, §9): login, encrypted token storage, refresh,
@@ -33,13 +30,16 @@ export class ConnectionService {
    * user to sign in. The same Instagram account always maps to the same user.
    */
   async completeLogin(code: string): Promise<{ userId: string; isNew: boolean }> {
-    const short = await this.api.exchangeCode(code);
-    const long = await this.api.exchangeLongLived(short.accessToken);
-    const me = await this.api.me(long.accessToken);
-    const accountType = (me.account_type ?? '').toUpperCase();
-    if (accountType && !PROFESSIONAL.has(accountType)) throw new PersonalAccountError(accountType);
-    const remoteAccountId = String(me.user_id ?? short.userId);
-    const expiresAt = long.expiresIn > 0 ? new Date(Date.now() + long.expiresIn * 1000) : null;
+    const token = await this.api.exchangeLongLived(await this.api.exchangeCode(code));
+    const accounts = await this.api.instagramAccounts(token.accessToken);
+    // One Instagram profile per user for now (SPECS §1): the first account granted.
+    const account = accounts[0];
+    if (!account) throw new NoInstagramAccountError('no Instagram account granted');
+    const remoteAccountId = account.id;
+    const metaUserId = await this.api.metaUserId(token.accessToken).catch(() => null);
+    const scopes = await this.api.grantedPermissions(token.accessToken);
+    const me = await this.api.profile(token.accessToken, remoteAccountId);
+    const expiresAt = token.expiresIn > 0 ? new Date(Date.now() + token.expiresIn * 1000) : null;
 
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.instagramConnection.findUnique({ where: { remoteAccountId } });
@@ -47,15 +47,16 @@ export class ConnectionService {
       const connection =
         existing ??
         (await tx.instagramConnection.create({
-          data: { userId, remoteAccountId, encryptedToken: 'pending', scopes: short.permissions },
+          data: { userId, remoteAccountId, encryptedToken: 'pending', scopes },
         }));
       await tx.instagramConnection.update({
         where: { id: connection.id },
         data: {
-          encryptedToken: this.cipher.encrypt(long.accessToken, connection.id),
+          encryptedToken: this.cipher.encrypt(token.accessToken, connection.id),
           tokenExpiresAt: expiresAt,
           tokenIssuedAt: new Date(),
-          scopes: short.permissions,
+          metaUserId,
+          scopes,
           state: 'connected',
         },
       });
@@ -76,15 +77,15 @@ export class ConnectionService {
     });
   }
 
-  /** Decrypted token for API calls, or null when the user must reconnect. */
-  async tokenFor(userId: string): Promise<{ token: string; connectionId: string } | null> {
+  /** Decrypted token and Instagram account ID for API calls, or null when the user must reconnect. */
+  async tokenFor(userId: string): Promise<{ token: string; connectionId: string; igUserId: string } | null> {
     const c = await this.prisma.instagramConnection.findFirst({ where: { userId, state: 'connected' } });
     if (!c) return null;
     if (c.tokenExpiresAt && c.tokenExpiresAt.getTime() <= Date.now()) {
       await this.markNeedsReconnect(c.id);
       return null;
     }
-    return { token: this.cipher.decrypt(c.encryptedToken, c.id), connectionId: c.id };
+    return { token: this.cipher.decrypt(c.encryptedToken, c.id), connectionId: c.id, igUserId: c.remoteAccountId };
   }
 
   /** Token rejected by Meta (expired or access removed): publishing stops until reconnect (§8). */
@@ -101,37 +102,17 @@ export class ConnectionService {
     return false;
   }
 
-  /** Refreshes tokens that are old enough and close to expiry. Returns counts for logging. */
-  async refreshDueTokens(now = Date.now()): Promise<{ refreshed: number; failed: number }> {
-    const due = await this.prisma.instagramConnection.findMany({
-      where: {
-        state: 'connected',
-        tokenExpiresAt: { gt: new Date(now), lt: new Date(now + REFRESH_WINDOW_MS) },
-        tokenIssuedAt: { lt: new Date(now - MIN_TOKEN_AGE_MS) },
-      },
+  /**
+   * Marks connections whose token has expired as needing reconnect, so the app asks the user to
+   * sign in again before publishing fails (SPECS §8). Long-lived user tokens (about 60 days)
+   * cannot be refreshed without the user; system-user tokens do not expire by default.
+   */
+  async expireTokens(now = Date.now()): Promise<{ expired: number }> {
+    const r = await this.prisma.instagramConnection.updateMany({
+      where: { state: 'connected', tokenExpiresAt: { lte: new Date(now) } },
+      data: { state: 'needs_reconnect' },
     });
-    let refreshed = 0;
-    let failed = 0;
-    for (const c of due) {
-      try {
-        const next = await this.api.refresh(this.cipher.decrypt(c.encryptedToken, c.id));
-        await this.prisma.instagramConnection.update({
-          where: { id: c.id },
-          data: {
-            encryptedToken: this.cipher.encrypt(next.accessToken, c.id),
-            tokenExpiresAt: next.expiresIn > 0 ? new Date(now + next.expiresIn * 1000) : c.tokenExpiresAt,
-            tokenIssuedAt: new Date(now),
-          },
-        });
-        refreshed++;
-      } catch (e) {
-        failed++;
-        if (!(await this.handleApiError(c.id, e))) {
-          this.logger.warn(`Token refresh failed for connection ${c.id}: ${(e as Error).message}`);
-        }
-      }
-    }
-    return { refreshed, failed };
+    return { expired: r.count };
   }
 
   /**
@@ -145,10 +126,10 @@ export class ConnectionService {
     });
   }
 
-  /** Meta deauthorize callback: the user removed the app on Instagram. */
-  async deauthorizeRemote(remoteAccountId: string) {
+  /** Meta deauthorize callback: the user removed the app (the ID is the app-scoped Meta user ID). */
+  async deauthorizeRemote(metaUserId: string) {
     const r = await this.prisma.instagramConnection.updateMany({
-      where: { remoteAccountId },
+      where: { OR: [{ metaUserId }, { remoteAccountId: metaUserId }] },
       data: { state: 'disconnected', encryptedToken: 'removed', tokenExpiresAt: null },
     });
     return r.count;
@@ -176,7 +157,7 @@ export function profileMetadata(me: IgProfile, current: Record<string, unknown>,
   set('followersCount', me.followers_count);
   set('followingCount', me.follows_count);
   set('mediaCount', me.media_count);
-  set('accountType', me.account_type?.toUpperCase() === 'BUSINESS' ? 'BUSINESS' : 'CREATOR');
+  if (me.account_type) set('accountType', me.account_type.toUpperCase() === 'BUSINESS' ? 'BUSINESS' : 'CREATOR');
   set('profilePictureUrl', me.profile_picture_url);
   if (me.website !== undefined) {
     next.website = me.website;

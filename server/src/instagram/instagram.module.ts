@@ -9,7 +9,7 @@ import { InstagramController } from './instagram.controller.js';
 import { OAuthController } from './oauth.controller.js';
 import { SyncQueue } from './sync-queue.service.js';
 
-/** Instagram Login, token lifecycle and import (SPECS §8, Phase 2). */
+/** Instagram sign-in (Meta Unified login), token lifecycle and import (SPECS §8, Phase 2). */
 @Module({
   imports: [AuthModule, MediaModule],
   controllers: [OAuthController, InstagramController],

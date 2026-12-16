@@ -33,16 +33,19 @@ const EnvSchema = z
     /** Dev/test only: create the bucket and its CORS rule on start. */
     S3_AUTO_CREATE_BUCKET: z.stringbool().default(false),
     STORAGE_QUOTA_BYTES: z.coerce.number().int().min(1).default(2 * 1024 ** 3),
-    // Instagram API with Instagram Login (SPECS §8). Optional: without them the OAuth routes answer 503.
+    // Instagram through Meta's Unified login (SPECS §8). Optional: without them sign-in is off.
+    /** Meta App ID (App settings > Basic). */
     INSTAGRAM_APP_ID: z.string().regex(/^\d+$/).optional(),
+    /** Meta App secret (App settings > Basic). */
     INSTAGRAM_APP_SECRET: z.string().min(16).optional(),
+    /** Configuration ID from Facebook Login for Business > Configurations. */
+    INSTAGRAM_LOGIN_CONFIG_ID: z.string().regex(/^\d+$/).optional(),
     /** Must match a redirect URI registered in the Meta app exactly. */
     INSTAGRAM_REDIRECT_URI: z.string().url().optional(),
     INSTAGRAM_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
     /** Overridable only so tests can point at a fake Meta server. */
-    INSTAGRAM_OAUTH_BASE: z.string().url().default('https://www.instagram.com'),
-    INSTAGRAM_API_BASE: z.string().url().default('https://api.instagram.com'),
-    INSTAGRAM_GRAPH_BASE: z.string().url().default('https://graph.instagram.com'),
+    INSTAGRAM_OAUTH_BASE: z.string().url().default('https://www.facebook.com'),
+    INSTAGRAM_GRAPH_BASE: z.string().url().default('https://graph.facebook.com'),
     /** Maximum media items imported per sync (pagination stops there). */
     INSTAGRAM_IMPORT_LIMIT: z.coerce.number().int().min(1).max(10000).default(500),
   })
@@ -53,12 +56,16 @@ const EnvSchema = z
     if (env.NODE_ENV === 'production' && env.S3_AUTO_CREATE_BUCKET) {
       ctx.addIssue({ code: 'custom', path: ['S3_AUTO_CREATE_BUCKET'], message: 'bucket must be provisioned, not auto-created, in production' });
     }
-    const ig = [env.INSTAGRAM_APP_ID, env.INSTAGRAM_APP_SECRET, env.INSTAGRAM_REDIRECT_URI];
+    const ig = [env.INSTAGRAM_APP_ID, env.INSTAGRAM_APP_SECRET, env.INSTAGRAM_LOGIN_CONFIG_ID, env.INSTAGRAM_REDIRECT_URI];
     if (ig.some(Boolean) && !ig.every(Boolean)) {
-      ctx.addIssue({ code: 'custom', path: ['INSTAGRAM_APP_ID'], message: 'set INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET and INSTAGRAM_REDIRECT_URI together' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['INSTAGRAM_APP_ID'],
+        message: 'set INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET, INSTAGRAM_LOGIN_CONFIG_ID and INSTAGRAM_REDIRECT_URI together',
+      });
     }
     if (env.NODE_ENV === 'production') {
-      for (const key of ['INSTAGRAM_OAUTH_BASE', 'INSTAGRAM_API_BASE', 'INSTAGRAM_GRAPH_BASE'] as const) {
+      for (const key of ['INSTAGRAM_OAUTH_BASE', 'INSTAGRAM_GRAPH_BASE'] as const) {
         if (!env[key].startsWith('https://')) ctx.addIssue({ code: 'custom', path: [key], message: 'must be https in production' });
       }
     }
@@ -95,10 +102,9 @@ export interface AppConfig {
   storageQuotaBytes: number;
   instagram: {
     /** Null when the Meta app is not configured. */
-    app: { appId: string; appSecret: string; redirectUri: string } | null;
+    app: { appId: string; appSecret: string; configId: string; redirectUri: string } | null;
     graphVersion: string;
     oauthBase: string;
-    apiBase: string;
     graphBase: string;
     importLimit: number;
   };
@@ -147,12 +153,16 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     storageQuotaBytes: e.STORAGE_QUOTA_BYTES,
     instagram: {
       app:
-        e.INSTAGRAM_APP_ID && e.INSTAGRAM_APP_SECRET && e.INSTAGRAM_REDIRECT_URI
-          ? { appId: e.INSTAGRAM_APP_ID, appSecret: e.INSTAGRAM_APP_SECRET, redirectUri: e.INSTAGRAM_REDIRECT_URI }
+        e.INSTAGRAM_APP_ID && e.INSTAGRAM_APP_SECRET && e.INSTAGRAM_LOGIN_CONFIG_ID && e.INSTAGRAM_REDIRECT_URI
+          ? {
+              appId: e.INSTAGRAM_APP_ID,
+              appSecret: e.INSTAGRAM_APP_SECRET,
+              configId: e.INSTAGRAM_LOGIN_CONFIG_ID,
+              redirectUri: e.INSTAGRAM_REDIRECT_URI,
+            }
           : null,
       graphVersion: e.INSTAGRAM_GRAPH_VERSION,
       oauthBase: e.INSTAGRAM_OAUTH_BASE,
-      apiBase: e.INSTAGRAM_API_BASE,
       graphBase: e.INSTAGRAM_GRAPH_BASE,
       importLimit: e.INSTAGRAM_IMPORT_LIMIT,
     },

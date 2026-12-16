@@ -38,8 +38,8 @@ const instagramWorker = new Worker<InstagramJob>(
   INSTAGRAM_QUEUE,
   async (job) => {
     if (job.data.type === 'refresh-tokens') {
-      const r = await connections.refreshDueTokens();
-      logger.log(`Token refresh: ${r.refreshed} refreshed, ${r.failed} failed`);
+      const r = await connections.expireTokens();
+      logger.log(`Token check: ${r.expired} expired`);
       return r;
     }
     try {

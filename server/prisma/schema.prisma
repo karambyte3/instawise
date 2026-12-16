@@ -130,8 +130,10 @@ model InstagramConnection {
   /// AES-256-GCM ciphertext "<keyId>:<iv>:<tag>:<data>"; key lives outside the database.
   encryptedToken  String
   tokenExpiresAt  DateTime?
-  /// When the current token was issued or refreshed (Meta refuses refreshes under 24 h).
+  /// When the current token was issued.
   tokenIssuedAt   DateTime?
+  /// App-scoped Meta user ID of the login (matches the deauthorize callback).
+  metaUserId      String?
   scopes          String[]
   state           ConnectionState @default(connected)
   createdAt       DateTime        @default(now())
@@ -140,6 +142,7 @@ model InstagramConnection {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([metaUserId])
   @@map("instagram_connections")
 }
 

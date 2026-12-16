@@ -1,23 +1,32 @@
+import { createHmac } from 'node:crypto';
+
 import { Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
 
 import { APP_CONFIG } from '../config/config.module.js';
 import type { AppConfig } from '../config/env.js';
 
 /**
- * Instagram API with Instagram Login (SPECS §8). Endpoints and parameters follow the Meta docs
- * read on 16 Dec 2026 ("Business Login for Instagram", "Get started", "Refresh access token");
- * see docs/META_API_NOTES.md. Tokens and the app secret never leave the server and are never
- * logged: errors carry Meta's error code and message only.
+ * Instagram API through Meta's Unified login (Facebook Login for Business with a configuration
+ * ID), SPECS §8. Since late October 2026 new Meta apps no longer get "Instagram Login", so the
+ * sign-in runs through the Facebook login dialog and the Graph API at graph.facebook.com, with
+ * the Instagram professional account ID in the path. Permissions come from the configuration in
+ * the App Dashboard, not from a `scope` parameter. See docs/META_API_NOTES.md.
+ * Tokens and the app secret never leave the server and are never logged: errors carry Meta's
+ * error code and message only.
  */
 
-export const SCOPES = ['instagram_business_basic', 'instagram_business_content_publish'] as const;
+/** Permissions the login configuration must grant (documented for setup; not sent with the login). */
+export const REQUIRED_PERMISSIONS = ['instagram_basic', 'instagram_content_publish'] as const;
 
-/** Profile fields from SPECS §3. `biography` and `website` are optional (dropped and retried if refused). */
+/**
+ * IG User fields from SPECS §3 on the Facebook-login Graph API. `account_type` does not exist
+ * there (every reachable account is professional). `biography` and `website` are optional
+ * (dropped and retried if refused).
+ */
 export const PROFILE_FIELDS = [
-  'user_id',
+  'id',
   'username',
   'name',
-  'account_type',
   'profile_picture_url',
   'followers_count',
   'follows_count',
@@ -40,6 +49,9 @@ export const MEDIA_FIELDS = [
 ] as const;
 export const OPTIONAL_MEDIA_FIELDS = new Set(['media_product_type', 'is_shared_to_feed']);
 export const CHILD_FIELDS = ['id', 'media_type', 'media_url', 'thumbnail_url'] as const;
+
+/** Tokens that expire within this many seconds are short-lived user tokens worth exchanging. */
+const SHORT_LIVED_MAX_S = 2 * 24 * 3600;
 
 export class MetaApiError extends Error {
   constructor(
@@ -67,20 +79,20 @@ export class MetaApiError extends Error {
   }
 }
 
-export interface ShortLivedToken {
-  accessToken: string;
-  userId: string;
-  permissions: string[];
-}
-export interface LongLivedToken {
+/** A login token; `expiresIn` 0 means it does not expire (system-user tokens by default). */
+export interface AccessToken {
   accessToken: string;
   expiresIn: number;
 }
+export interface IgAccount {
+  id: string;
+  username?: string;
+}
 export interface IgProfile {
-  user_id?: string;
   id?: string;
   username?: string;
   name?: string;
+  /** Not returned by the Facebook-login Graph API; kept for manual or older data. */
   account_type?: string;
   profile_picture_url?: string;
   followers_count?: number;
@@ -124,65 +136,110 @@ export class InstagramApi {
     return app;
   }
 
-  /** Authorization URL (step 1). `state` protects the callback against CSRF. */
+  /**
+   * Login dialog URL (step 1). `config_id` selects the App Dashboard configuration (token type,
+   * assets, permissions); `response_type=code` with `override_default_response_type` makes the
+   * dialog return a code for the server even for system-user token configurations.
+   * `state` protects the callback against CSRF.
+   */
   authorizeUrl(state: string): string {
-    const url = new URL('/oauth/authorize', this.config.instagram.oauthBase);
+    const url = new URL(`/${this.config.instagram.graphVersion}/dialog/oauth`, this.config.instagram.oauthBase);
     url.searchParams.set('client_id', this.app.appId);
     url.searchParams.set('redirect_uri', this.app.redirectUri);
+    url.searchParams.set('config_id', this.app.configId);
     url.searchParams.set('response_type', 'code');
-    url.searchParams.set('scope', SCOPES.join(','));
+    url.searchParams.set('override_default_response_type', 'true');
     url.searchParams.set('state', state);
     return url.toString();
   }
 
-  /** Code → short-lived token (1 h). The code is single-use and valid for 1 hour. */
-  async exchangeCode(code: string): Promise<ShortLivedToken> {
-    const body = new URLSearchParams({
-      client_id: this.app.appId,
-      client_secret: this.app.appSecret,
-      grant_type: 'authorization_code',
-      redirect_uri: this.app.redirectUri,
-      code,
-    });
-    const json = await this.request(new URL('/oauth/access_token', this.config.instagram.apiBase), { method: 'POST', body });
-    // Documented shape: { data: [{ access_token, user_id, permissions }] }; older responses are flat.
-    const row = (Array.isArray(json.data) ? json.data[0] : json) as Record<string, unknown>;
-    if (!row?.access_token || row.user_id === undefined) throw new MetaApiError(502, undefined, undefined, 'Unexpected token response');
-    const permissions = Array.isArray(row.permissions) ? row.permissions : String(row.permissions ?? '').split(',');
-    return {
-      accessToken: String(row.access_token),
-      userId: String(row.user_id),
-      permissions: permissions.map((p) => String(p).trim()).filter(Boolean),
-    };
-  }
-
-  /** Short-lived → long-lived token (about 60 days). */
-  async exchangeLongLived(shortLived: string): Promise<LongLivedToken> {
-    const url = this.graphUrl('/access_token', false);
-    url.searchParams.set('grant_type', 'ig_exchange_token');
+  /** Code → access token. The code is single-use; `redirect_uri` must match step 1 exactly. */
+  async exchangeCode(code: string): Promise<AccessToken> {
+    const url = this.graphUrl('/oauth/access_token');
+    url.searchParams.set('client_id', this.app.appId);
     url.searchParams.set('client_secret', this.app.appSecret);
-    url.searchParams.set('access_token', shortLived);
+    url.searchParams.set('redirect_uri', this.app.redirectUri);
+    url.searchParams.set('code', code);
     return this.tokenResponse(await this.request(url));
   }
 
-  /** Refresh a long-lived token: it must be at least 24 h old and not expired. */
-  async refresh(longLived: string): Promise<LongLivedToken> {
-    const url = this.graphUrl('/refresh_access_token', false);
-    url.searchParams.set('grant_type', 'ig_refresh_token');
-    url.searchParams.set('access_token', longLived);
+  /**
+   * Short-lived user token (about 1-2 h) → long-lived user token (about 60 days). System-user
+   * tokens do not need this: they do not expire unless the configuration says so.
+   */
+  async exchangeLongLived(token: AccessToken): Promise<AccessToken> {
+    if (token.expiresIn <= 0 || token.expiresIn > SHORT_LIVED_MAX_S) return token;
+    const url = this.graphUrl('/oauth/access_token');
+    url.searchParams.set('grant_type', 'fb_exchange_token');
+    url.searchParams.set('client_id', this.app.appId);
+    url.searchParams.set('client_secret', this.app.appSecret);
+    url.searchParams.set('fb_exchange_token', token.accessToken);
     return this.tokenResponse(await this.request(url));
+  }
+
+  /** App-scoped Meta user ID of the token (used by the deauthorize callback). */
+  async metaUserId(token: string): Promise<string> {
+    const json = await this.get('/me', token, { fields: 'id' });
+    if (json.id === undefined) throw new MetaApiError(502, undefined, undefined, 'Unexpected /me response');
+    return String(json.id);
+  }
+
+  /**
+   * Instagram professional accounts the login granted. System-user token configurations list
+   * them under `assigned_instagram_accounts` (no Facebook Page needed); user token
+   * configurations reach them through the user's Pages.
+   */
+  async instagramAccounts(token: string): Promise<IgAccount[]> {
+    const accounts: IgAccount[] = [];
+    try {
+      const json = await this.get('/me/assigned_instagram_accounts', token, { fields: 'id,username' });
+      for (const row of (json.data as Array<{ id?: unknown; username?: unknown }>) ?? []) {
+        if (row.id !== undefined) accounts.push({ id: String(row.id), username: row.username ? String(row.username) : undefined });
+      }
+    } catch (e) {
+      if (!(e instanceof MetaApiError) || e.isAuthError || e.isTransient) throw e;
+      // Not a system-user token: fall back to Pages below.
+    }
+    if (accounts.length > 0) return accounts;
+    try {
+      const json = await this.get('/me/accounts', token, { fields: 'instagram_business_account{id,username}' });
+      for (const row of (json.data as Array<{ instagram_business_account?: { id?: unknown; username?: unknown } }>) ?? []) {
+        const ig = row.instagram_business_account;
+        if (ig?.id !== undefined) accounts.push({ id: String(ig.id), username: ig.username ? String(ig.username) : undefined });
+      }
+    } catch (e) {
+      if (!(e instanceof MetaApiError) || e.isAuthError || e.isTransient) throw e;
+    }
+    return accounts;
+  }
+
+  /** Granted permissions, when Meta lists them for this token type; empty otherwise. */
+  async grantedPermissions(token: string): Promise<string[]> {
+    try {
+      const json = await this.get('/me/permissions', token, {});
+      return ((json.data as Array<{ permission?: string; status?: string }>) ?? [])
+        .filter((p) => p.status === 'granted' && p.permission)
+        .map((p) => String(p.permission));
+    } catch (e) {
+      if (e instanceof MetaApiError && e.isAuthError) throw e;
+      return [];
+    }
   }
 
   /** The professional account's profile; optional fields are dropped and retried if refused. */
-  async me(token: string): Promise<IgProfile> {
+  async profile(token: string, igUserId: string): Promise<IgProfile> {
     return (await this.withFieldFallback([...PROFILE_FIELDS], OPTIONAL_PROFILE_FIELDS, (fields) =>
-      this.get('/me', token, { fields: fields.join(',') }),
+      this.get(`/${encodeURIComponent(igUserId)}`, token, { fields: fields.join(',') }),
     )) as IgProfile;
   }
 
-  async mediaPage(token: string, after: string | null, limit = 50): Promise<Page<IgMedia>> {
+  async mediaPage(token: string, igUserId: string, after: string | null, limit = 50): Promise<Page<IgMedia>> {
     const json = await this.withFieldFallback([...MEDIA_FIELDS], OPTIONAL_MEDIA_FIELDS, (fields) =>
-      this.get('/me/media', token, { fields: fields.join(','), limit: String(limit), ...(after ? { after } : {}) }),
+      this.get(`/${encodeURIComponent(igUserId)}/media`, token, {
+        fields: fields.join(','),
+        limit: String(limit),
+        ...(after ? { after } : {}),
+      }),
     );
     const paging = json.paging as { cursors?: { after?: string }; next?: string } | undefined;
     const data = (json.data as IgMedia[]) ?? [];
@@ -208,15 +265,17 @@ export class InstagramApi {
 
   // ---- internals ------------------------------------------------------------------------
 
-  private graphUrl(path: string, versioned = true) {
+  private graphUrl(path: string) {
     const base = this.config.instagram.graphBase.replace(/\/$/, '');
-    return new URL(`${base}${versioned ? `/${this.config.instagram.graphVersion}` : ''}${path}`);
+    return new URL(`${base}/${this.config.instagram.graphVersion}${path}`);
   }
 
+  /** Graph GET with the token and `appsecret_proof` (proves the call comes from our server). */
   private get(path: string, token: string, params: Record<string, string>) {
     const url = this.graphUrl(path);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     url.searchParams.set('access_token', token);
+    url.searchParams.set('appsecret_proof', createHmac('sha256', this.app.appSecret).update(token).digest('hex'));
     return this.request(url);
   }
 
@@ -234,7 +293,7 @@ export class InstagramApi {
     }
   }
 
-  private tokenResponse(json: Record<string, unknown>): LongLivedToken {
+  private tokenResponse(json: Record<string, unknown>): AccessToken {
     if (!json.access_token) throw new MetaApiError(502, undefined, undefined, 'Unexpected token response');
     return { accessToken: String(json.access_token), expiresIn: Number(json.expires_in ?? 0) };
   }
@@ -244,7 +303,7 @@ export class InstagramApi {
     try {
       res = await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(20_000) });
     } catch {
-      throw new MetaApiError(503, undefined, undefined, 'Instagram could not be reached');
+      throw new MetaApiError(503, undefined, undefined, 'Meta could not be reached');
     }
     const text = await res.text();
     let json: Record<string, unknown> = {};

@@ -232,7 +232,7 @@ Development agent: treat this as the replacement for docs/SPECS.md v0.3; preserv
 
 ## 19. Audit findings and open questions (added 16 Dec 2026)
 
-Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as supplied and are unchanged. Details: `PROJECT_STATUS.md` (current state) and `docs/IMPLEMENTATION_PLAN.md` (phases). Items below are open until Stefan decides; record each answer in the relevant section, in this table and in the decision log below. **Decided 16 Dec 2026:** OQ-11, OQ-12, OQ-13, OQ-15, OQ-19, OQ-21, OQ-24 (see §19.3). The others keep their proposed default until Phase 2 results or a decision.
+Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as supplied and are unchanged. Details: `PROJECT_STATUS.md` (current state) and `docs/IMPLEMENTATION_PLAN.md` (phases). Items below are open until Stefan decides; record each answer in the relevant section, in this table and in the decision log below. **Decided 16 Dec 2026:** OQ-11, OQ-12, OQ-13, OQ-15, OQ-19, OQ-21, OQ-24, OQ-26 (see §19.3). The others keep their proposed default until Phase 2 results or a decision.
 
 ### 19.1 Conflicts with the Instagram publishing API (Meta docs read 16 Dec 2026, not yet tested on a real account)
 
@@ -257,6 +257,7 @@ Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as s
 | OQ-22 | Separate PWA host (Cloudflare Pages) and API host (VPS) with HttpOnly cookies (§15, §16) | Both on subdomains of one own domain from Phase 2 (OAuth redirect and same-site cookies need it); domain choice depends on the brand decision (§18) |
 | OQ-23 | "MVP" is still used in §4–§6 although releases are now v0.5 beta / v1.0 | Read "MVP" as "v0.5 private beta" |
 | OQ-24 | Repository layout for the backend (§10 says modular monolith, not where it lives) | **Decided:** same repository; Expo app stays at the root, backend in `server/`; shared pure domain code extracted to a workspace package when the backend first needs it |
+| OQ-26 | §8 says "Instagram API with Instagram Login"; since late October 2026 Meta gives new apps only Unified login (Facebook Login for Business with a configuration ID) | **Decided:** sign in through Unified login; Graph API at graph.facebook.com with the Instagram account ID; permissions `instagram_basic`, `instagram_content_publish` from the login configuration |
 | OQ-25 | Server-side HEIC conversion: common image libraries ship without HEIC decoding | Convert in the browser where supported (Safari); verify a server converter in Phase 2 before relying on it |
 
 ### 19.3 Decision log additions
@@ -271,4 +272,5 @@ Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as s
 | 2026-12-16 | Cancelling a scheduled post: confirm, then draft in the undated group (OQ-19) | Stefan; no silent date changes elsewhere |
 | 2026-12-16 | Dev-only fixture login with demo data, off in production (OQ-21) | Stefan; development and tests need data without a real account |
 | 2026-12-16 | Backend lives in the same repository under `server/` (OQ-24) | Stefan |
+| 2026-12-16 | Instagram sign-in uses Meta's Unified login instead of Instagram Login (OQ-26); §8 reads "Unified login" where it says "Instagram Login" | Stefan; the Meta app offers only Unified login and Instagram Login answered "Invalid platform app" |
 | 2026-12-16 | 3:4 feed crop, carousels over 10 items, location and photo grid crop are preview only until verified on a real account (OQ-11, 12, 13, 15) | Stefan; matches current Meta docs, avoids promising unpublishable results |

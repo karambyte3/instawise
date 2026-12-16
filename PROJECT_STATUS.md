@@ -210,7 +210,7 @@ App:
 
 Details per phase: `docs/IMPLEMENTATION_PLAN.md`.
 
-## 10. Phase 2 — Instagram Login and import (code, 16 Dec 2026)
+## 10. Phase 2 — Instagram sign-in and import (code, 16 Dec 2026)
 
 Meta facts and the real-account checklist: `docs/META_API_NOTES.md`.
 
@@ -220,6 +220,10 @@ Meta facts and the real-account checklist: `docs/META_API_NOTES.md`.
 - Worker: `instagram` queue for imports (queued after each login and on "Refresh from Instagram") and a token refresh every 12 h.
 - Config: `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_REDIRECT_URI` (all or none), `INSTAGRAM_GRAPH_VERSION` (v26.0), `INSTAGRAM_IMPORT_LIMIT`. Migration `instagram_token_issued_at`.
 - App: "Continue with Instagram" works (full-page redirect to the API); messages for cancel, personal account, expired link; reconnect banner when access expired or was removed; Settings shows connection state, last import, Refresh from Instagram, Reconnect, Disconnect (with the logout/disconnect difference explained).
+
+### 10.1a Switch to Unified login (16 Dec 2026, OQ-26)
+
+The first real login on Stefan's PC failed with "Invalid platform app": the Meta app has only "API setup with Unified login", because Meta stopped giving new apps Instagram Login in late October 2026. Stefan chose to switch. Changes: login through the Facebook login dialog with `config_id` (`INSTAGRAM_LOGIN_CONFIG_ID`, all four Instagram variables or none), code exchange and Graph calls at `graph.facebook.com/v26.0` with `appsecret_proof`, Instagram account from `/me/assigned_instagram_accounts` (system-user token) or `/me/accounts` (user token), profile and media by Instagram account ID, no `account_type` (login without an account → `?login=no_instagram_account`), short-lived user tokens exchanged for 60-day ones, system-user tokens never expire, the 12-hour job now marks expired tokens `needs_reconnect` (no refresh in this flow), new column `metaUserId` for the deauthorize callback (migration `meta_user_id`), empty env values count as unset. Server tests 38/38 with the fake Meta server updated to these shapes.
 
 ### 10.2 Tests run
 

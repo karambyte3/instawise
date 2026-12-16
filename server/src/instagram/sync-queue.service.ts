@@ -33,7 +33,7 @@ export class SyncQueue implements OnModuleDestroy {
     });
   }
 
-  /** Daily token refresh (tokens last about 60 days). */
+  /** Twice-daily token expiry check (expired connections ask the user to reconnect). */
   async scheduleTokenRefresh() {
     await this.q.upsertJobScheduler('refresh-tokens', { every: 12 * 3600_000 }, { name: 'refresh-tokens', data: { type: 'refresh-tokens' } });
   }

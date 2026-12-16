@@ -54,7 +54,7 @@ export class ImportService {
     const result: SyncResult = { imported: 0, updated: 0, cached: 0, cacheFailures: 0, pages: 0, complete: false };
     try {
       // Profile fields; manual ones are kept.
-      const me = await this.api.me(access.token);
+      const me = await this.api.profile(access.token, access.igUserId);
       const metadata = profileMetadata(
         me,
         (profile.metadata as Record<string, unknown>) ?? {},
@@ -71,7 +71,7 @@ export class ImportService {
       let after: string | null = null;
       let seen = 0;
       do {
-        const page = await this.api.mediaPage(access.token, after, PAGE_SIZE);
+        const page = await this.api.mediaPage(access.token, access.igUserId, after, PAGE_SIZE);
         result.pages++;
         for (const item of page.data) {
           if (seen >= this.config.instagram.importLimit) break;

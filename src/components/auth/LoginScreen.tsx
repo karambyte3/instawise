@@ -10,11 +10,11 @@ import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 
-/** Reasons the API sends back in `?login=` after Instagram Login (server/src/instagram/oauth.controller.ts). */
+/** Reasons the API sends back in `?login=` after the Meta login (server/src/instagram/oauth.controller.ts). */
 const LOGIN_MESSAGES: Record<string, string> = {
   cancelled: 'Sign-in was cancelled.',
-  personal_account:
-    'This is a personal Instagram account. Switch it to a Creator or Business account in the Instagram app, then try again.',
+  no_instagram_account:
+    'No Instagram account was shared. Make sure your account is a Creator or Business account, select it in the Meta sign-in window, then try again.',
   invalid_state: 'The sign-in link expired. Please try again.',
   not_configured: 'Instagram sign-in is not set up on this server yet.',
   error: 'Instagram sign-in did not work. Please try again.',
@@ -31,7 +31,7 @@ export function takeLoginResult(): string | null {
   return LOGIN_MESSAGES[reason] ?? LOGIN_MESSAGES.error!;
 }
 
-/** Full-page redirect to Instagram Login (also used to reconnect). */
+/** Full-page redirect to the Meta login for Instagram (also used to reconnect). */
 export function startInstagramLogin() {
   if (Platform.OS === 'web') window.location.assign(INSTAGRAM_LOGIN_URL);
   else void Linking.openURL(INSTAGRAM_LOGIN_URL);

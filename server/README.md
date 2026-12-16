@@ -12,7 +12,7 @@ PostgreSQL (Prisma) is the authoritative store; Redis/BullMQ is queue infrastruc
 | Users | `GET /me` |
 | Profiles | `GET /profile` (one profile per user) |
 | Planner | `GET /posts`, `GET /posts/:id`, `PATCH /posts/:id` (text fields, revision check) |
-| Instagram | Instagram Login (OAuth), encrypted tokens, refresh, import (Phase 2) |
+| Instagram | Meta Unified login (OAuth with a login configuration), encrypted tokens, expiry, import (Phase 2) |
 | Publishing, Notifications | Empty shells (Phase 4) |
 
 Every user-owned query is scoped by the session's user ID; another user's record returns 404.

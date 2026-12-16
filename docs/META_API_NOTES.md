@@ -4,35 +4,45 @@ Facts the code relies on, with where they come from. **[Docs]** = read in Meta's
 
 ## Setup (16 Dec 2026, Stefan)
 
-- Meta app "Feed Planner App-IG", Instagram API use case, **Instagram Login** ("API setup with Instagram login" / Unified login). Business-type app.
+- Meta app "Feed Planner App-IG", business-type app, Instagram API use case. The dashboard offers only **"API setup with Unified login"**: since late October 2026 Meta no longer gives new apps the separate "Instagram Login" (no Instagram app ID/secret). The first real login attempt with `instagram.com/oauth/authorize` failed with "Invalid platform app" [Verified, 16 Dec 2026]. Stefan chose to switch to Unified login (16 Dec).
 - Stefan's Instagram account is a professional account and an accepted **Instagram Tester** on the app.
 - Domain (OQ-22): `feed-planner-app.run.place` (DNSExit free subdomain). API will be `https://api.feed-planner-app.run.place`.
-- Redirect URI to register in the dashboard: `https://api.feed-planner-app.run.place/auth/instagram/callback` (must match `INSTAGRAM_REDIRECT_URI` exactly, watch for a trailing slash the dashboard may add).
-- Deauthorize callback URL to register: `https://api.feed-planner-app.run.place/auth/instagram/deauthorize`.
+- Redirect URI: register under **Facebook Login for Business > Settings > Valid OAuth Redirect URIs** (must match `INSTAGRAM_REDIRECT_URI` exactly). Local PoC: the tunnel URL + `/api/auth/instagram/callback`.
+- Deauthorize callback URL (same settings page): `https://api.<domain>/auth/instagram/deauthorize`.
 - Data deletion request URL: not implemented yet (needed before public launch, Phase 6).
-- App ID and App Secret are kept by Stefan and go only into `server/.env` on the server. Never into the repository, the app build, chat or logs.
+- App ID, App secret (App settings > Basic) and the login configuration ID go only into `server/.env` on the server. Never into the repository, the app build, chat or logs.
 
-## OAuth (Business Login for Instagram) [Docs, 16 Dec 2026]
+### Login configuration (Facebook Login for Business > Configurations > Create)
 
-Source: developers.facebook.com, "Business Login for Instagram" and "Refresh access token".
+- Login variation: General. Access token: **System-user access token**, expiry **Never** (recommended; a user access token configuration also works, see below).
+- Assets: **Instagram accounts** only (no Pages needed with a system-user token).
+- Permissions: `instagram_basic`, `instagram_content_publish` (Phase 4 publishing). Add more only when a feature needs them.
+- Copy the **Configuration ID** into `INSTAGRAM_LOGIN_CONFIG_ID`.
+- A system-user configuration needs the app linked to a business portfolio; the person logging in needs full control of the business portfolio that owns the Instagram account (Meta can create one during login). To verify with each tester (OQ-17).
+
+## OAuth (Facebook Login for Business with `config_id`) [Docs + third-party reports, 16 Dec 2026]
+
+Sources: developers.facebook.com "Facebook Login for Business" (configurations, token types, code exchange); open-source projects that moved to Unified login in Nov 2026 (postiz-app PR 2404, genfeed.ai PR 9585). Meta has no single Instagram page for this flow yet, so the steps below are the documented Facebook Login for Business flow; check each on the real account.
 
 | Step | Request | Notes |
 |---|---|---|
-| Authorize | `GET https://www.instagram.com/oauth/authorize?client_id&redirect_uri&response_type=code&scope&state` | Scopes comma-separated. We request `instagram_business_basic,instagram_business_content_publish` (old `business_*` names are deprecated). `state` is ours (CSRF). No PKCE in the docs: confidential server-side flow with the app secret. |
-| Redirect | `?code=…#_` | Strip `#_`. Code is single-use, valid 1 hour. Cancel: `error=access_denied&error_reason=user_denied`. |
-| Short-lived token | `POST https://api.instagram.com/oauth/access_token` (form: `client_id, client_secret, grant_type=authorization_code, redirect_uri, code`) | Response `{ data: [{ access_token, user_id, permissions }] }`; `permissions` is a comma-separated string. Token lasts 1 hour. |
-| Long-lived token | `GET https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret&access_token` | `{ access_token, token_type: "bearer", expires_in }`, about 60 days (sample 5183944 s). Server-side only. |
-| Refresh | `GET https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token` | Token must be ≥ 24 h old and not expired; needs `instagram_business_basic`. Gives another 60 days. Expired tokens cannot be refreshed. |
+| Authorize | `GET https://www.facebook.com/v26.0/dialog/oauth?client_id&redirect_uri&config_id&response_type=code&override_default_response_type=true&state` | No `scope`: permissions come from the configuration. `state` is ours (CSRF). `client_id` is the Meta App ID. |
+| Redirect | `?code=…&state=…` | Cancel: `error=access_denied`. |
+| Token | `GET https://graph.facebook.com/v26.0/oauth/access_token?client_id&client_secret&redirect_uri&code` | `{ access_token, token_type, expires_in? }`. System-user token: no `expires_in`, does not expire. User token: short-lived. |
+| Long-lived (user tokens only) | `GET /v26.0/oauth/access_token?grant_type=fb_exchange_token&client_id&client_secret&fb_exchange_token` | About 60 days; cannot be refreshed without the user, so the app asks to reconnect when it expires. |
+| Instagram account | `GET /me/assigned_instagram_accounts?fields=id,username` (system-user) or `GET /me/accounts?fields=instagram_business_account{id,username}` (user token, Page-linked) | First account found becomes the user's profile (one per user, SPECS §1). None → `?login=no_instagram_account`. |
+| Identity | `GET /me?fields=id` | App-scoped Meta user ID, stored as `metaUserId` for the deauthorize callback. |
+| Permissions | `GET /me/permissions` | Stored as `scopes` when Meta lists them. |
 
-Implementation: `server/src/instagram/instagram-api.ts`, `connection.service.ts`, `oauth.controller.ts`. The worker refreshes tokens that expire within 20 days, every 12 hours. Error code 190 (OAuthException) marks the connection `needs_reconnect`; publishing is blocked and the app shows a reconnect banner.
+Every Graph call sends `appsecret_proof` (HMAC-SHA256 of the token with the app secret). Error code 190 (OAuthException) marks the connection `needs_reconnect`; the worker also marks expired tokens every 12 hours. Implementation: `server/src/instagram/instagram-api.ts`, `connection.service.ts`, `oauth.controller.ts`.
 
-Access levels: **Standard Access** is enough for accounts with a role on the app (owner, testers). Serving accounts we do not own or manage needs **Advanced Access** through App Review (OQ-17, before inviting friends who cannot be testers).
+Access levels: **Standard Access** is enough for accounts with a role on the app (owner, testers). Serving accounts we do not own or manage needs **Advanced Access** through App Review (OQ-17).
 
 ## Graph API [Docs, 16 Dec 2026]
 
-- Base: `https://graph.instagram.com/v26.0` (configurable: `INSTAGRAM_GRAPH_VERSION`).
-- `GET /me?fields=…` documented fields: `id, user_id, username, name, account_type ("Business" | "Media_Creator"), profile_picture_url, followers_count, follows_count, media_count`. We also ask for `biography` and `website` (IG User reference); if Meta refuses a field (error code 100) we retry once without these two.
-- `GET /me/media?fields=id,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,caption,is_shared_to_feed&limit=50`, cursor pagination (`paging.cursors.after`, `paging.next` only when there is another page). `media_product_type` and `is_shared_to_feed` are dropped and retried if refused.
+- Base: `https://graph.facebook.com/v26.0` (configurable: `INSTAGRAM_GRAPH_VERSION`, `INSTAGRAM_GRAPH_BASE`), with the Instagram account ID in the path.
+- `GET /{ig-user-id}?fields=id,username,name,profile_picture_url,followers_count,follows_count,media_count,biography,website`. No `account_type` on this API (every account reached is professional). If Meta refuses a field (code 100), we retry once without `biography` and `website`.
+- `GET /{ig-user-id}/media?fields=id,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,caption,is_shared_to_feed&limit=50`, cursor pagination (`paging.cursors.after`, `paging.next` only when there is another page).
 - `GET /{media-id}/children?fields=id,media_type,media_url,thumbnail_url` for carousels.
 - The API returns no image dimensions; the server reads them from the cached file's header.
 
@@ -40,14 +50,15 @@ Import rules (`import.service.ts`): VIDEO (or `REELS`) → Reel, cover = `thumbn
 
 ## Publishing (Phase 4, from OQ-11..OQ-18) [Docs, 16 Dec 2026]
 
-JPEG only, aspect 4:5–1.91:1 (3:4 not accepted), carousels ≤ 10 items and no Reels inside, Reels 3 s–15 min MP4/MOV ≤ 300 MB, `location_id` is a Facebook Page ID, no photo grid-crop parameter, publishing limit read from `content_publishing_limit`, video published from a public `video_url` (resumable upload is for Facebook Login apps). Details in `docs/SPECS.md` §19.
+JPEG only, aspect 4:5–1.91:1 (3:4 not accepted), carousels ≤ 10 items and no Reels inside, Reels 3 s–15 min MP4/MOV ≤ 300 MB, `location_id` is a Facebook Page ID, no photo grid-crop parameter, publishing limit read from `content_publishing_limit`, video published from a public `video_url`; with Facebook Login, resumable upload may also be available (check in Phase 4). Details in `docs/SPECS.md` §19.
 
 ## To check on the real account (Phase 2 PoC)
 
-- [ ] Login with the tester account; `account_type` value; scopes granted.
-- [ ] `biography`, `website` accepted on `/me`.
+- [ ] Login with the tester account through the Unified login configuration; scopes granted; token expiry as configured.
+- [ ] `assigned_instagram_accounts` returns the account (system-user configuration).
+- [ ] `biography`, `website` accepted on the IG user.
 - [ ] API media order equals the real profile order (pinned posts?).
 - [ ] `media_product_type` / `is_shared_to_feed` present; Reel covers; carousel children.
 - [ ] Tagged media available or not.
-- [ ] Token refresh after 24 h; revoke the app on Instagram → 190 and deauthorize callback.
+- [ ] Remove the app in Business Settings > Connected apps → 190 and deauthorize callback.
 - [ ] A friend can log in as a tester in development mode (OQ-17).
