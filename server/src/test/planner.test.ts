@@ -155,6 +155,35 @@ describe('planner and media API', () => {
     assert.equal((await api.call('/grid', { as: alice, method: 'PUT', json: { ...base, pinnedPostIds: [] } })).status, 409);
   });
 
+  test('reorder swaps existing dates atomically; mark as published', async () => {
+    const snap = await api.json('/planner', { as: alice });
+    type P = { id: string; status: string; scheduledAt?: string; timezone?: string; revision: number };
+    const [a, b] = (snap.posts as P[]).filter((p) => p.status === 'scheduled');
+    assert.ok(a && b && a.scheduledAt !== b.scheduledAt);
+    const v = snap.gridVariant;
+    const swap = [
+      { postId: a.id, revision: a.revision, at: b.scheduledAt, timezone: b.timezone },
+      { postId: b.id, revision: b.revision, at: a.scheduledAt, timezone: a.timezone },
+    ];
+    const invented = [{ ...swap[0], at: '2030-01-01T10:00:00.000Z' }, swap[1]];
+    const body = { revision: v.revision, unscheduledOrder: v.unscheduledOrder, simulatedOrder: null };
+    assert.equal((await api.call('/grid/reorder', { as: alice, method: 'PUT', json: { ...body, scheduleChanges: invented } })).status, 422);
+    assert.equal((await api.call('/grid/reorder', { as: bob, method: 'PUT', json: { ...body, revision: 1, scheduleChanges: swap } })).status, 422);
+
+    const simulated = [b.id, a.id];
+    const variant = await api.json('/grid/reorder', { as: alice, method: 'PUT', json: { ...body, simulatedOrder: simulated, scheduleChanges: swap } });
+    assert.deepEqual(variant.simulatedOrder, simulated);
+    const after = await api.json('/planner', { as: alice });
+    const byId = new Map((after.posts as P[]).map((p) => [p.id, p]));
+    assert.equal(byId.get(a.id)!.scheduledAt, b.scheduledAt);
+    assert.equal(byId.get(b.id)!.scheduledAt, a.scheduledAt);
+    // Stale revisions are rejected as a whole.
+    assert.equal((await api.call('/grid/reorder', { as: alice, method: 'PUT', json: { ...body, revision: variant.revision, scheduleChanges: swap } })).status, 409);
+
+    const done = await api.json(`/posts/${a.id}/mark-published`, { as: alice, method: 'POST', json: { revision: byId.get(a.id)!.revision } }, 201);
+    assert.equal(done.status, 'published');
+  });
+
   test('highlights replace list; profile manual fields are marked manual', async () => {
     const snap = await api.json('/planner', { as: alice });
     const [h] = snap.highlights;

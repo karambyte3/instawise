@@ -50,7 +50,121 @@ export function orderProfileGrid(posts: Post[], variant: GridVariant): Post[] {
     ? inManualOrder(importedPosts, variant.originalImportedOrder)
     : importedPosts.sort((a, b) => byTimeDesc(a.publishedAt, b.publishedAt));
 
-  return [...pinned, ...unscheduled, ...scheduled, ...imported];
+  const derived = [...unscheduled, ...scheduled, ...imported];
+  return [...pinned, ...applySimulatedOrder(derived, variant.simulatedOrder ?? null)];
+}
+
+/**
+ * Applies a simulated order: posts it lists take the positions those posts have in the derived
+ * order, in the simulated sequence. Posts it does not list (new ones) keep their derived place.
+ */
+function applySimulatedOrder(derived: Post[], simulated: string[] | null): Post[] {
+  if (!simulated || simulated.length === 0) return derived;
+  const rank = new Map(simulated.map((id, i) => [id, i]));
+  const listed = derived.filter((p) => rank.has(p.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  let next = 0;
+  return derived.map((p) => (rank.has(p.id) ? listed[next++]! : p));
+}
+
+/** True when the preview shows an order that publishing alone cannot produce (SPECS §4). */
+export function isSimulated(variant: GridVariant): boolean {
+  return (variant.simulatedOrder?.length ?? 0) > 0;
+}
+
+export interface ScheduleSlot {
+  at: string;
+  timezone: string;
+}
+
+export interface ReorderPlan {
+  /** Manual order of undated planned posts after the change. */
+  unscheduledOrder: string[];
+  /** Simulated order, or null when the result is the normal derived order. */
+  simulatedOrder: string[] | null;
+  /** Date swaps: each scheduled post that gets another post's date slot (SPECS §4). */
+  scheduleChanges: { postId: string; from: ScheduleSlot; to: ScheduleSlot }[];
+  /** An undated post was dropped among dated ones (or the reverse) and was kept in its group. */
+  keptDateGroups: boolean;
+  /** Final grid order below the pins, as it will be shown. */
+  order: string[];
+}
+
+/**
+ * Turns the order the user arranged in Reorder mode (posts below the pins) into stored changes
+ * (SPECS §4):
+ * - Planned posts keep their group: undated posts stay above dated ones, dates are never
+ *   assigned or removed. Within each group the new relative order is used.
+ * - Scheduled posts swap date slots: the slots are reassigned newest-first in the new order,
+ *   so the visual order still follows the dates.
+ * - Imported posts may be moved anywhere; if the result differs from the derived order it is
+ *   stored as a simulated order.
+ */
+export function planReorder(posts: Post[], variant: GridVariant, arranged: string[]): ReorderPlan {
+  const byId = new Map(posts.map((p) => [p.id, p]));
+  const pinned = new Set(variant.pinnedPostIds);
+  const ids = arranged.filter((id) => byId.has(id) && !pinned.has(id));
+  const isPlanned = (id: string) => byId.get(id)!.origin === 'planned';
+  const isDated = (id: string) => !!byId.get(id)!.scheduledAt;
+
+  const plannedArranged = ids.filter(isPlanned);
+  const plannedNormalized = [...plannedArranged.filter((id) => !isDated(id)), ...plannedArranged.filter(isDated)];
+  let k = 0;
+  const order = ids.map((id) => (isPlanned(id) ? plannedNormalized[k++]! : id));
+  const keptDateGroups = order.some((id, i) => id !== ids[i]);
+
+  const scheduledIds = plannedNormalized.filter(isDated);
+  const slots = scheduledIds
+    .map((id) => ({ at: byId.get(id)!.scheduledAt!, timezone: byId.get(id)!.timezone ?? 'UTC' }))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const scheduleChanges = scheduledIds.flatMap((postId, i) => {
+    const post = byId.get(postId)!;
+    const to = slots[i]!;
+    if (to.at === post.scheduledAt && to.timezone === (post.timezone ?? 'UTC')) return [];
+    return [{ postId, from: { at: post.scheduledAt!, timezone: post.timezone ?? 'UTC' }, to }];
+  });
+
+  const unscheduledOrder = [
+    ...plannedNormalized.filter((id) => !isDated(id)),
+    ...variant.unscheduledOrder.filter((id) => !plannedNormalized.includes(id)),
+  ];
+
+  // Derived order after the swaps, without any simulation.
+  const swapped = posts.map((p) => {
+    const change = scheduleChanges.find((c) => c.postId === p.id);
+    return change ? { ...p, scheduledAt: change.to.at, timezone: change.to.timezone } : p;
+  });
+  const derived = orderProfileGrid(swapped, { ...variant, unscheduledOrder, simulatedOrder: null })
+    .map((p) => p.id)
+    .filter((id) => !pinned.has(id));
+  const visible = new Set(order);
+  const same = derived.filter((id) => visible.has(id)).every((id, i) => id === order[i]);
+  return { unscheduledOrder, simulatedOrder: same ? null : order, scheduleChanges, keptDateGroups, order };
+}
+
+export type PinResult = { ok: true; variant: GridVariant } | { ok: false; reason: 'max' };
+
+/** Virtual pin/unpin (SPECS §4): max 3; a new pin goes first, as on Instagram. */
+export function togglePin(variant: GridVariant, postId: string): PinResult {
+  if (variant.pinnedPostIds.includes(postId)) {
+    return { ok: true, variant: { ...variant, pinnedPostIds: variant.pinnedPostIds.filter((id) => id !== postId) } };
+  }
+  if (variant.pinnedPostIds.length >= MAX_PINNED) return { ok: false, reason: 'max' };
+  return { ok: true, variant: { ...variant, pinnedPostIds: [postId, ...variant.pinnedPostIds] } };
+}
+
+/** Virtual archive/restore (SPECS §4). Archiving also removes the virtual pin. */
+export function setArchived(variant: GridVariant, postId: string, archived: boolean): GridVariant {
+  const without = variant.archivedPostIds.filter((id) => id !== postId);
+  return {
+    ...variant,
+    archivedPostIds: archived ? [postId, ...without] : without,
+    pinnedPostIds: archived ? variant.pinnedPostIds.filter((id) => id !== postId) : variant.pinnedPostIds,
+  };
+}
+
+/** "Restore original order" (SPECS §4): drops the simulation; planned content is untouched. */
+export function restoreOriginalOrder(variant: GridVariant): GridVariant {
+  return { ...variant, simulatedOrder: null };
 }
 
 /** Reels tab: every Reel, including those not shared to feed, newest first. */

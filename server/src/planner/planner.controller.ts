@@ -8,7 +8,9 @@ import {
   GridSchema,
   HighlightsSchema,
   ProfileFieldsSchema,
+  ReorderSchema,
   type GridInput,
+  type ReorderInput,
   type HighlightsInput,
   type ProfileFields,
 } from './planner.schemas.js';
@@ -30,6 +32,12 @@ export class PlannerController {
   @Put('grid')
   grid(@CurrentUserId() ownerId: string, @Body(new ZodPipe(GridSchema)) body: GridInput) {
     return this.planner.updateGrid(ownerId, body);
+  }
+
+  /** Reorder mode "Done": grid order and date swaps in one transaction (SPECS §4). */
+  @Put('grid/reorder')
+  reorder(@CurrentUserId() ownerId: string, @Body(new ZodPipe(ReorderSchema)) body: ReorderInput) {
+    return this.planner.reorder(ownerId, body);
   }
 
   @Put('highlights')

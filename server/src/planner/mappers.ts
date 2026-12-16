@@ -80,6 +80,7 @@ export function toApiVariant(v: GridVariant) {
     archivedPostIds: v.archivedPostIds,
     unscheduledOrder: v.unscheduledOrder,
     originalImportedOrder: v.hasCorrectedOrder ? v.originalImportedOrder : null,
+    simulatedOrder: Array.isArray(v.simulatedOrder) ? (v.simulatedOrder as string[]) : null,
     revision: v.revision,
   };
 }

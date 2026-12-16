@@ -4,9 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -50,6 +48,7 @@ import {
   storageWarning,
 } from '@/media/mediaLibrary';
 import { imageSource, stillSource } from '@/media/resolveSource';
+import { confirmAction } from '@/components/common/dialogs';
 import { usePlannerStore } from '@/store/plannerStore';
 import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -70,18 +69,6 @@ function emptyDraft(): PostDraft {
     location: '',
     schedule: null,
   };
-}
-
-function confirm(title: string, message: string, action: string, onConfirm: () => void) {
-  if (Platform.OS === 'web') {
-    // Alert has no buttons on web; the web build is only a preview.
-    if (globalThis.confirm?.(`${title}\n\n${message}`) ?? true) onConfirm();
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: action, style: 'destructive', onPress: onConfirm },
-  ]);
 }
 
 /** Create / edit a planned post (SPECS §5). Nothing is written until Save. */
@@ -281,12 +268,12 @@ export default function EditPostScreen() {
       discardUnsavedAssets(sessionAssets);
       router.back();
     };
-    if (dirty) confirm('Discard changes?', 'Your changes to this post will be lost.', 'Discard', leave);
+    if (dirty) confirmAction('Discard changes?', 'Your changes to this post will be lost.', 'Discard', leave);
     else leave();
   };
 
   const remove = () =>
-    confirm('Remove from plan?', 'The post is hidden from the grid. Its media is kept.', 'Remove', async () => {
+    confirmAction('Remove from plan?', 'The post is hidden from the grid. Its media is kept.', 'Remove', async () => {
       if (!existing) return;
       await removeFromPlan(existing.id);
       discardUnsavedAssets(sessionAssets);

@@ -1,10 +1,18 @@
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { MediaService } from '../media/media.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { toApiHighlight, toApiPost, toApiProfile, toApiVariant } from './mappers.js';
-import type { GridInput, HighlightsInput, PatchPostText, PostContent, ProfileFields, UpdatePost } from './planner.schemas.js';
+import type {
+  GridInput,
+  HighlightsInput,
+  PatchPostText,
+  PostContent,
+  ProfileFields,
+  ReorderInput,
+  UpdatePost,
+} from './planner.schemas.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -109,11 +117,76 @@ export class PlannerService {
     });
   }
 
+  /**
+   * Manual completion (SPECS §8): the post was published outside the app. Any pending job is
+   * cancelled by the status change (the worker skips non-scheduled posts, Phase 4).
+   */
+  async markPublished(ownerId: string, id: string, revision: number) {
+    return this.prisma.$transaction(async (tx) => {
+      const post = await this.guardedUpdate(tx, ownerId, id, revision, { status: 'published', publishedAt: new Date() });
+      await this.updateVariant(tx, ownerId, post.profileId, (v) => ({
+        unscheduledOrder: v.unscheduledOrder.filter((x) => x !== post.id),
+      }));
+      return toApiPost(post);
+    });
+  }
+
   // ---- Grid, highlights, profile --------------------------------------------------------
+
+  /**
+   * Reorder mode "Done" (SPECS §4): date swaps and grid order in one transaction, so calendar,
+   * grid and jobs cannot disagree. Swaps may only exchange the posts' existing date slots;
+   * posts that are publishing (or changed elsewhere) reject the whole reorder.
+   */
+  async reorder(ownerId: string, input: ReorderInput) {
+    const profile = await this.currentProfile(ownerId);
+    const ids = [...new Set([...input.unscheduledOrder, ...(input.simulatedOrder ?? [])])];
+    const found = await this.prisma.post.count({ where: { ownerId, profileId: profile.id, id: { in: ids } } });
+    if (found !== ids.length) throw new UnprocessableEntityException('Unknown post in grid');
+    const changeIds = input.scheduleChanges.map((c) => c.postId);
+    if (new Set(changeIds).size !== changeIds.length) throw new UnprocessableEntityException('Duplicate schedule change');
+
+    return this.prisma.$transaction(async (tx) => {
+      await this.ensureVariant(tx, ownerId, profile.id);
+      await tx.$queryRaw`SELECT id FROM grid_variants WHERE "profileId" = ${profile.id}::uuid FOR UPDATE`;
+      const variant = await tx.gridVariant.findUniqueOrThrow({ where: { profileId: profile.id } });
+      if (variant.revision !== input.revision) {
+        throw new ConflictException({ message: 'Grid was changed elsewhere', revision: variant.revision });
+      }
+
+      const current = await tx.post.findMany({ where: { ownerId, profileId: profile.id, id: { in: changeIds } } });
+      if (current.length !== changeIds.length) throw new UnprocessableEntityException('Unknown post in schedule change');
+      const slotKey = (at: Date | string | number, tz: string | null) => `${new Date(at).toISOString()}|${tz}`;
+      const before = current.map((p) => slotKey(p.scheduledAt ?? 0, p.timezone)).sort();
+      const after = input.scheduleChanges.map((c) => slotKey(c.at, c.timezone)).sort();
+      if (current.some((p) => !p.scheduledAt) || before.join() !== after.join()) {
+        throw new UnprocessableEntityException('Reorder can only swap existing dates');
+      }
+      for (const change of input.scheduleChanges) {
+        await this.guardedUpdate(tx, ownerId, change.postId, change.revision, { scheduledAt: new Date(change.at), timezone: change.timezone }, ['scheduled']);
+      }
+
+      const updated = await tx.gridVariant.update({
+        where: { profileId: profile.id },
+        data: {
+          unscheduledOrder: input.unscheduledOrder,
+          simulatedOrder: input.simulatedOrder ?? Prisma.DbNull,
+          revision: { increment: 1 },
+        },
+      });
+      return toApiVariant(updated);
+    });
+  }
 
   async updateGrid(ownerId: string, input: GridInput) {
     const profile = await this.currentProfile(ownerId);
-    const all = [...input.pinnedPostIds, ...input.archivedPostIds, ...input.unscheduledOrder, ...(input.originalImportedOrder ?? [])];
+    const all = [
+      ...input.pinnedPostIds,
+      ...input.archivedPostIds,
+      ...input.unscheduledOrder,
+      ...(input.originalImportedOrder ?? []),
+      ...(input.simulatedOrder ?? []),
+    ];
     const unique = [...new Set(all)];
     const found = await this.prisma.post.count({ where: { ownerId, profileId: profile.id, id: { in: unique } } });
     if (found !== unique.length) throw new UnprocessableEntityException('Unknown post in grid');
@@ -129,6 +202,7 @@ export class PlannerService {
           unscheduledOrder: input.unscheduledOrder,
           originalImportedOrder: input.originalImportedOrder ?? [],
           hasCorrectedOrder: input.originalImportedOrder !== null,
+          ...(input.simulatedOrder !== undefined ? { simulatedOrder: input.simulatedOrder ?? Prisma.DbNull } : {}),
           revision: { increment: 1 },
         },
       });

@@ -61,8 +61,27 @@ export const GridSchema = z.strictObject({
   archivedPostIds: z.array(z.uuid()).max(5000),
   unscheduledOrder: z.array(z.uuid()).max(5000),
   originalImportedOrder: z.array(z.uuid()).max(5000).nullable(),
+  simulatedOrder: z.array(z.uuid()).max(5000).nullable().optional(),
 });
 export type GridInput = z.infer<typeof GridSchema>;
+
+/** Reorder mode "Done" (SPECS §4): grid order and date swaps committed together. */
+export const ReorderSchema = z.strictObject({
+  revision: z.number().int().min(1),
+  unscheduledOrder: z.array(z.uuid()).max(5000),
+  simulatedOrder: z.array(z.uuid()).max(5000).nullable(),
+  scheduleChanges: z
+    .array(
+      z.strictObject({
+        postId: z.uuid(),
+        revision: z.number().int().min(1),
+        at: z.iso.datetime({ offset: true }),
+        timezone: z.string().max(64).refine(isTimeZone, 'unknown IANA timezone'),
+      }),
+    )
+    .max(500),
+});
+export type ReorderInput = z.infer<typeof ReorderSchema>;
 
 export const HighlightsSchema = z.strictObject({
   items: z

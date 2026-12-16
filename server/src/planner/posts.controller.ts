@@ -61,6 +61,16 @@ export class PostsController {
     return this.planner.patchText(ownerId, id, body);
   }
 
+  /** Mark as published (SPECS §4, §8): the post was published outside the app. */
+  @Post(':id/mark-published')
+  markPublished(
+    @CurrentUserId() ownerId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodPipe(RevisionSchema)) body: z.infer<typeof RevisionSchema>,
+  ) {
+    return this.planner.markPublished(ownerId, id, body.revision);
+  }
+
   @Post(':id/cancel-schedule')
   cancelSchedule(
     @CurrentUserId() ownerId: string,

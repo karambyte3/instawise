@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { ApiError, setCsrfToken, setUnauthorizedHandler } from '@/api/client';
 import { plannerApi, postContent, type PlannerSnapshot } from '@/api/planner';
 import type { GridVariant, Highlight, MediaAsset, Post, Profile } from '@/domain/types';
+import type { ReorderPlan } from '@/domain/grid';
 import { deleteUnusedMedia } from '@/media/mediaLibrary';
 
 /**
@@ -38,6 +39,11 @@ interface PlannerState {
   /** Cancel a schedule (OQ-19); the caller confirms first. */
   cancelSchedule: (postId: string) => Promise<void>;
   updateGrid: (next: GridVariant) => Promise<void>;
+  /** Reorder mode "Done": order and date swaps in one request (SPECS §4). */
+  commitReorder: (plan: ReorderPlan) => Promise<void>;
+  markPublished: (postId: string) => Promise<void>;
+  replaceHighlights: (items: { id?: string; title: string; coverAssetId: string | null }[]) => Promise<void>;
+  updateProfileFields: (fields: { category?: string; links?: Profile['links'] }) => Promise<void>;
   /** Deletes media uploaded in an editor session that was cancelled. */
   discardUnsavedAssets: (assets: MediaAsset[]) => void;
 }
@@ -193,6 +199,42 @@ export const usePlannerStore = create<PlannerState>((set, get) => {
         await get().refresh();
         throw e;
       }
+    },
+
+    commitReorder: async (plan) => {
+      const { gridVariant, posts } = get();
+      const revisions = new Map(posts.map((p) => [p.id, p.revision]));
+      try {
+        set({
+          gridVariant: await plannerApi.reorder({
+            revision: gridVariant.revision ?? 1,
+            unscheduledOrder: plan.unscheduledOrder,
+            simulatedOrder: plan.simulatedOrder,
+            scheduleChanges: plan.scheduleChanges.map((c) => ({
+              postId: c.postId,
+              revision: revisions.get(c.postId) ?? 1,
+              at: c.to.at,
+              timezone: c.to.timezone,
+            })),
+          }),
+        });
+      } finally {
+        await get().refresh();
+      }
+    },
+
+    markPublished: async (postId) => {
+      const post = get().posts.find((p) => p.id === postId);
+      if (!post || post.revision === undefined) return;
+      await mutate(() => plannerApi.markPublished(postId, post.revision!));
+    },
+
+    replaceHighlights: async (items) => {
+      await mutate(() => plannerApi.replaceHighlights(items));
+    },
+
+    updateProfileFields: async (fields) => {
+      await mutate(() => plannerApi.updateProfileFields(fields));
     },
 
     discardUnsavedAssets: (assets) => {

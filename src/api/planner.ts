@@ -60,8 +60,17 @@ export const plannerApi = {
         archivedPostIds: v.archivedPostIds,
         unscheduledOrder: v.unscheduledOrder,
         originalImportedOrder: v.originalImportedOrder,
+        simulatedOrder: v.simulatedOrder ?? null,
       },
     }),
+  reorder: (body: {
+    revision: number;
+    unscheduledOrder: string[];
+    simulatedOrder: string[] | null;
+    scheduleChanges: { postId: string; revision: number; at: string; timezone: string }[];
+  }) => api<GridVariant>('/grid/reorder', { method: 'PUT', json: body }),
+  markPublished: (id: string, revision: number) =>
+    api<Post>(`/posts/${id}/mark-published`, { method: 'POST', json: { revision } }),
   replaceHighlights: (items: { id?: string; title: string; coverAssetId: string | null }[]) =>
     api<Highlight[]>('/highlights', { method: 'PUT', json: { items } }),
   updateProfileFields: (fields: { category?: string; links?: Profile['links'] }) =>

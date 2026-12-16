@@ -73,6 +73,10 @@ export default function RootLayout() {
               <Stack.Screen name="post/[id]" />
               <Stack.Screen name="post/edit" options={{ presentation: 'modal', gestureEnabled: false }} />
               <Stack.Screen name="settings" />
+              <Stack.Screen name="reorder" options={{ presentation: 'modal', gestureEnabled: false }} />
+              <Stack.Screen name="calendar" />
+              <Stack.Screen name="highlights" />
+              <Stack.Screen name="archive" />
             </Stack>
           </View>
         )}

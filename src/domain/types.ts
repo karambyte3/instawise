@@ -130,6 +130,11 @@ export interface GridVariant {
   unscheduledOrder: string[];
   /** Imported order corrected once by hand; null = derived from timestamps (SPECS §4). */
   originalImportedOrder: string[] | null;
+  /**
+   * Simulated full grid order (below the pins) after imported posts were moved in Reorder mode
+   * (SPECS §4, OQ-4). Publishing alone cannot reproduce it; null = no simulation.
+   */
+  simulatedOrder?: string[] | null;
   revision?: number;
 }
 
