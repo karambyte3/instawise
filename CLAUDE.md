@@ -20,7 +20,7 @@ Current state and plan: `PROJECT_STATUS.md`, `docs/IMPLEMENTATION_PLAN.md`.
 
 - `npm test` — domain and mapper unit tests (Node built-in test runner, Node >= 22.6)
 - `npm run typecheck`
-- `npx expo export --platform web` — web build check
+- `npm run build:web` — PWA web build (writes the manifest from brand.json, then `expo export`)
 - `npm run web` — dev server
 
 ## Commands (backend in `server/`)

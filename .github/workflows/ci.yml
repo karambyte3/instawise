@@ -26,7 +26,7 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - name: Web build
-        run: npx expo export --platform web --output-dir dist-web
+        run: npm run build:web -- --output-dir dist-web
         env:
           EXPO_OFFLINE: '1'
 

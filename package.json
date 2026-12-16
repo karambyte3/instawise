@@ -7,9 +7,10 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web",
+    "web": "node scripts/pwa-manifest.mjs && expo start --web",
+    "build:web": "node scripts/pwa-manifest.mjs && expo export --platform web",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types src/domain/*.test.ts",
+    "test": "node --test --experimental-strip-types src/domain/*.test.ts scripts/*.test.mjs",
     "lint": "expo lint"
   },
   "dependencies": {

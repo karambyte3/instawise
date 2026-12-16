@@ -9,12 +9,14 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { LoginScreen } from '@/components/auth/LoginScreen';
 import { Button } from '@/components/common/Button';
 import { ConnectionBanner } from '@/components/common/ConnectionBanner';
+import { registerServiceWorker } from '@/pwa/registerServiceWorker';
 import { usePlannerStore } from '@/store/plannerStore';
 import { AppText } from '@/theme/AppText';
 import { fontFiles } from '@/theme/fonts';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 
 SplashScreen.preventAutoHideAsync();
+registerServiceWorker();
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(fontFiles);
@@ -48,7 +50,14 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider customFontsLoaded={fontsLoaded && !fontError}>
         <StatusBar style="auto" />
-        {auth !== 'signedIn' ? (
+        {auth !== 'signedIn' && status === 'error' ? (
+          // The session could not be checked (no connection or server down): not the same as signed out.
+          <View style={styles.error}>
+            <AppText variant="title3">Could not reach the server</AppText>
+            <AppText>{error}</AppText>
+            <Button label="Try again" onPress={init} />
+          </View>
+        ) : auth !== 'signedIn' ? (
           <LoginScreen />
         ) : status === 'error' ? (
           <View style={styles.error}>
