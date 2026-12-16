@@ -52,13 +52,20 @@ Import rules (`import.service.ts`): VIDEO (or `REELS`) → Reel, cover = `thumbn
 
 JPEG only, aspect 4:5–1.91:1 (3:4 not accepted), carousels ≤ 10 items and no Reels inside, Reels 3 s–15 min MP4/MOV ≤ 300 MB, `location_id` is a Facebook Page ID, no photo grid-crop parameter, publishing limit read from `content_publishing_limit`, video published from a public `video_url`; with Facebook Login, resumable upload may also be available (check in Phase 4). Details in `docs/SPECS.md` §19.
 
+## Real-account results [Verified, 16 Dec 2026, Stefan's account via the local PoC]
+
+- Unified login with `config_id` works: Facebook dialog → callback → session; the import ran right after login.
+- The token came back as a long-lived user token (expiry about 60 days, 14 Feb 2027), so the configuration in use issues user tokens (account found through `/me/accounts`). Without a refresh flow the app asks to reconnect when it expires.
+- Granted: `instagram_basic`, `instagram_content_publish`, `public_profile` and also `instagram_manage_messages` (not used by the app; remove it from the configuration for least privilege).
+- Import: 21 posts (10 photos, 10 carousels with children, 1 Reel shared to feed), 57 images cached, no API errors; `biography`/`website` not refused.
+
 ## To check on the real account (Phase 2 PoC)
 
-- [ ] Login with the tester account through the Unified login configuration; scopes granted; token expiry as configured.
+- [x] Login with the tester account through the Unified login configuration; scopes granted; token expiry as configured.
 - [ ] `assigned_instagram_accounts` returns the account (system-user configuration).
-- [ ] `biography`, `website` accepted on the IG user.
+- [x] `biography`, `website` accepted on the IG user.
 - [ ] API media order equals the real profile order (pinned posts?).
-- [ ] `media_product_type` / `is_shared_to_feed` present; Reel covers; carousel children.
+- [x] `media_product_type` / `is_shared_to_feed` present; Reel covers; carousel children (counts OK; visual check pending).
 - [ ] Tagged media available or not.
 - [ ] Remove the app in Business Settings > Connected apps → 190 and deauthorize callback.
 - [ ] A friend can log in as a tester in development mode (OQ-17).
