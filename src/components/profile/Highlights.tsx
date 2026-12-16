@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import type { Highlight, MediaAsset } from '@/domain/types';
+import { imageSource, stillSource } from '@/media/resolveSource';
 import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -27,7 +28,7 @@ export function Highlights({
         <View key={h.id} style={styles.item}>
           <View style={[styles.ring, ring]}>
             <Image
-              source={h.coverAssetId ? assets[h.coverAssetId]?.source : undefined}
+              source={imageSource(stillSource(h.coverAssetId ? assets[h.coverAssetId] : undefined))}
               style={[styles.cover, { backgroundColor: colors.backgroundSubtler }]}
               contentFit="cover"
             />

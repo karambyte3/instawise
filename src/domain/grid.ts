@@ -75,3 +75,20 @@ export function thumbnailAssetId(post: Post): string | undefined {
   if (post.kind === 'reel' && post.coverAssetId) return post.coverAssetId;
   return post.mediaIds[0];
 }
+
+/**
+ * Grid variant after a planned post is saved: new unscheduled posts go on top of the manual
+ * order (OQ-2); scheduled or removed posts leave it; removed posts lose their virtual pin.
+ */
+export function variantAfterSave(variant: GridVariant, post: Post): GridVariant {
+  const isUnscheduled = post.origin === 'planned' && !post.scheduledAt && isVisiblePlanned(post);
+  const others = variant.unscheduledOrder.filter((id) => id !== post.id);
+  const unscheduledOrder = !isUnscheduled
+    ? others
+    : variant.unscheduledOrder.includes(post.id)
+      ? variant.unscheduledOrder
+      : [post.id, ...others];
+  const pinnedPostIds =
+    post.status === 'removed' ? variant.pinnedPostIds.filter((id) => id !== post.id) : variant.pinnedPostIds;
+  return { ...variant, unscheduledOrder, pinnedPostIds };
+}

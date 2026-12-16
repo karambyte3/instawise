@@ -33,6 +33,17 @@ const config: ExpoConfig = {
     'expo-router',
     'expo-sqlite',
     [
+      'expo-image-picker',
+      {
+        // The system picker shares only the selected items; no camera in MVP.
+        photosPermission: 'Allow access to choose photos and videos for your planned posts.',
+        cameraPermission: false,
+        microphonePermission: false,
+      },
+    ],
+    'expo-video',
+    '@react-native-community/datetimepicker',
+    [
       'expo-splash-screen',
       {
         backgroundColor: '#ffffff',

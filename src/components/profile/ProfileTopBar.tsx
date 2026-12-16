@@ -5,11 +5,11 @@ import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 
-export function ProfileTopBar({ username }: { username: string }) {
+export function ProfileTopBar({ username, onNewPost }: { username: string; onNewPost?: () => void }) {
   const { colors } = useTheme();
   return (
     <View style={styles.bar}>
-      <Pressable accessibilityLabel="New post" hitSlop={8} style={styles.side}>
+      <Pressable accessibilityLabel="New post" accessibilityRole="button" onPress={onNewPost} hitSlop={8} style={styles.side}>
         <Ionicons name="add" size={30} color={colors.icon} />
       </Pressable>
       <View style={styles.title}>
