@@ -8,7 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { startInstagramLogin } from '@/components/auth/LoginScreen';
 import { Button } from '@/components/common/Button';
 import { confirmAction, notify } from '@/components/common/dialogs';
-import { isSimulated, restoreOriginalOrder } from '@/domain/grid';
+import { isSimulated, resetImportedOrder, restoreOriginalOrder } from '@/domain/grid';
 import type { ProfileLink } from '@/domain/types';
 import { useInstallState } from '@/pwa/install';
 import { usePlannerStore } from '@/store/plannerStore';
@@ -102,6 +102,13 @@ export default function SettingsScreen() {
             <LinkRow label="Highlights" icon="albums-outline" href="/highlights" />
             <LinkRow label={`Archive (${variant.archivedPostIds.length})`} icon="archive-outline" href="/archive" />
             <LinkRow label="Reorder grid" icon="grid-outline" href="/reorder" />
+            <LinkRow label="Match Instagram order" icon="swap-vertical-outline" href="/reorder?mode=instagram" />
+            {variant.originalImportedOrder ? (
+              <Button
+                label="Use date order for Instagram posts"
+                onPress={() => updateGrid(resetImportedOrder(variant)).catch((e) => notify('Could not save', errorText(e)))}
+              />
+            ) : null}
             {isSimulated(variant) ? (
               <Button
                 label="Restore original order"

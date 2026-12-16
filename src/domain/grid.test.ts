@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  correctImportedOrder,
+  importedGridOrder,
   orderProfileGrid,
   orderReelsTab,
   planReorder,
+  resetImportedOrder,
   restoreOriginalOrder,
   setArchived,
   thumbnailAssetId,
@@ -165,4 +168,25 @@ test('pins: max 3, newest pin first; archiving unpins', () => {
   assert.deepEqual(archived.pinnedPostIds, ['c', 'a']);
   assert.deepEqual(archived.archivedPostIds, ['b']);
   assert.deepEqual(setArchived(archived, 'b', false).archivedPostIds, []);
+});
+
+test('corrected Instagram order: saved once, new imports on top, hidden posts kept, reset', () => {
+  const posts = [
+    imported('a', '2026-12-03T10:00:00Z'),
+    imported('b', '2026-12-02T10:00:00Z'),
+    imported('c', '2026-12-01T10:00:00Z'),
+    imported('r', '2026-11-30T10:00:00Z', { kind: 'reel', isSharedToFeed: false }),
+    planned('p1'),
+  ];
+  const base = variant({ archivedPostIds: ['c'] });
+  assert.deepEqual(ids(importedGridOrder(posts, base)), ['a', 'b']);
+
+  const corrected = correctImportedOrder(posts, base, ['b', 'a']);
+  assert.deepEqual(corrected.originalImportedOrder, ['b', 'a', 'c', 'r']);
+  assert.deepEqual(ids(orderProfileGrid(posts, corrected)), ['p1', 'b', 'a']);
+
+  const later = [...posts, imported('n', '2026-12-05T10:00:00Z')];
+  assert.deepEqual(ids(importedGridOrder(later, corrected)), ['n', 'b', 'a'], 'new imports go on top');
+
+  assert.deepEqual(ids(orderProfileGrid(posts, resetImportedOrder(corrected))), ['p1', 'a', 'b']);
 });

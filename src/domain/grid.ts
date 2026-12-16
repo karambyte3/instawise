@@ -18,6 +18,47 @@ function inManualOrder(posts: Post[], order: string[]) {
 }
 
 /**
+ * Imported posts in their original Instagram order: the order the user corrected by hand when
+ * there is one (SPECS §4 fallback), with posts imported after the correction on top (newest
+ * first); otherwise newest first by publish time.
+ */
+function importedInOriginalOrder(imported: Post[], corrected: string[] | null): Post[] {
+  const byDate = [...imported].sort((a, b) => byTimeDesc(a.publishedAt, b.publishedAt));
+  if (!corrected) return byDate;
+  const listed = new Set(corrected);
+  return [...byDate.filter((p) => !listed.has(p.id)), ...inManualOrder(byDate.filter((p) => listed.has(p.id)), corrected)];
+}
+
+/** Imported posts shown in the grid, in their current original order (for the correction screen). */
+export function importedGridOrder(posts: Post[], variant: GridVariant): Post[] {
+  const archived = new Set(variant.archivedPostIds);
+  const imported = posts.filter((p) => p.origin === 'imported' && p.isSharedToFeed !== false && !archived.has(p.id));
+  return importedInOriginalOrder(imported, variant.originalImportedOrder);
+}
+
+/**
+ * Saves the user's one-time correction of the imported order (SPECS §4 fallback: the API order
+ * differs from the real profile). `arranged` lists the visible imported posts in the real
+ * Instagram order; imported posts not shown (archived, Reels not in the feed) keep their place
+ * after them. Pins, archive and planned posts are untouched.
+ */
+export function correctImportedOrder(posts: Post[], variant: GridVariant, arranged: string[]): GridVariant {
+  const imported = posts.filter((p) => p.origin === 'imported');
+  const ids = new Set(imported.map((p) => p.id));
+  const head = arranged.filter((id) => ids.has(id));
+  const seen = new Set(head);
+  const tail = importedInOriginalOrder(imported, variant.originalImportedOrder)
+    .map((p) => p.id)
+    .filter((id) => !seen.has(id));
+  return { ...variant, originalImportedOrder: [...head, ...tail] };
+}
+
+/** Back to the API order (newest first), dropping the manual correction. */
+export function resetImportedOrder(variant: GridVariant): GridVariant {
+  return { ...variant, originalImportedOrder: null };
+}
+
+/**
  * Profile grid order (SPECS §4):
  * pinned (max 3) → unscheduled planned (manual order) → scheduled planned (newest date first)
  * → imported (original Instagram order). Archived posts and Reels not shared to feed are hidden.
@@ -46,9 +87,7 @@ export function orderProfileGrid(posts: Post[], variant: GridVariant): Post[] {
     .filter((p) => p.origin === 'planned' && p.scheduledAt)
     .sort((a, b) => byTimeDesc(a.scheduledAt, b.scheduledAt));
   const importedPosts = rest.filter((p) => p.origin === 'imported');
-  const imported = variant.originalImportedOrder
-    ? inManualOrder(importedPosts, variant.originalImportedOrder)
-    : importedPosts.sort((a, b) => byTimeDesc(a.publishedAt, b.publishedAt));
+  const imported = importedInOriginalOrder(importedPosts, variant.originalImportedOrder);
 
   const derived = [...unscheduled, ...scheduled, ...imported];
   return [...pinned, ...applySimulatedOrder(derived, variant.simulatedOrder ?? null)];
