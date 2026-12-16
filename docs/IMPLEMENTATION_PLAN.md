@@ -1,6 +1,6 @@
 # InstaWise — Implementation plan for SPECS v0.4
 
-**Date:** 16 December 2026 • **Status:** approved by Stefan on 16 Dec 2026. Phase 1 done (16 Dec, see `PROJECT_STATUS.md` §7); task 9 deferred to Phase 3.
+**Date:** 16 December 2026 • **Status:** approved by Stefan on 16 Dec 2026. Phase 1 done (16 Dec, see `PROJECT_STATUS.md` §7); task 9 deferred to Phase 3. Phase 3 mostly done (16 Dec, see `PROJECT_STATUS.md` §9; open items in §9.4).
 **Inputs:** `docs/SPECS.md` v0.4 (incl. §19 open questions), `PROJECT_STATUS.md` (audit of 16 Dec).
 
 ## Principles

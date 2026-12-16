@@ -1,8 +1,8 @@
 # InstaWise — Project status
 
-**Updated:** 16 December 2026 (Phase 0 audit; Phase 1 backend foundation)
+**Updated:** 16 December 2026 (Phase 0 audit; Phase 1 backend foundation; Phase 3 PWA and cloud planner)
 **Specification:** `docs/SPECS.md` v0.4 (replaces v0.3). Plan: `docs/IMPLEMENTATION_PLAN.md`.
-**Scope of this update:** analysis and documentation only. No application code, dependencies or configuration were changed.
+**Scope:** §1–§6 are the Phase 0 audit (documentation only). §7 and §9 record the code phases that followed.
 
 Labels: **[Verified]** checked today by reading or running the code; **[Verified earlier]** checked in an earlier session, not re-run today; **[Not verified]** claim or assumption.
 
@@ -161,7 +161,51 @@ Integration tests cover: 401 without session or with a forged cookie; users see 
 
 ## 8. Next steps
 
-Phase 2 needs from Stefan: a Meta app with Instagram Login, a Creator/Business test account, and a domain decision (OQ-22) for the OAuth redirect. Phase 3 frontend work can start in parallel against the dev fixture login.
+- Phase 2 (Instagram OAuth and import PoC) still needs from Stefan: the Meta app with Instagram Login (exists), a Creator/Business test account with a tester role, and a domain decision (OQ-22) for the OAuth redirect and same-site cookies.
+- Phase 3 leftovers (see §9.4) can be finished alongside Phase 2.
+- Phase 4 (publishing worker) builds on the durable schedule already in PostgreSQL; reorder date swaps and cancel will then also move/cancel jobs.
+
+## 9. Phase 3 — PWA shell and cloud planner (16 Dec 2026)
+
+### 9.1 What changed
+
+Server (`server/src/planner`, `server/src/media`):
+- Planner API: `GET /planner` snapshot in the app's domain shapes; `POST/GET/PUT/PATCH /posts`, `POST /posts/:id/cancel-schedule` (OQ-19: undated group on top), `/remove`, `/mark-published`; `PUT /grid` (pins max 3, archive, manual order, corrected imported order, simulated order); `PUT /grid/reorder` (Reorder "Done": order and date swaps in one transaction, only swaps of existing date slots, publishing posts locked, revisions checked); `PUT /highlights`; `PATCH /profile` (manual category/links, marked manual).
+- Scheduled posts must be publishable: 3:4 feed crop and carousels over 10 items can be planned without a date only (OQ-11, OQ-12); dates in the past are rejected.
+- Media: presigned upload to private S3-compatible storage (R2 in production, RustFS locally and in CI), completion check of size and file signature, per-user quota, short-lived download URLs, delete only when unreferenced.
+
+App:
+- Login screen (Instagram button disabled until Phase 2; dev sign-in behind `EXPO_PUBLIC_DEV_LOGIN`), session/CSRF client, explicit "no connection" states (no offline writes). Client SQLite and `expo-sqlite` removed; PostgreSQL is the only store of record.
+- Uploads from the browser with progress; non-JPEG/PNG images converted to JPEG before upload; video posters uploaded with the video.
+- Domain: new statuses (publishing/failed markers in the grid), `checkWallTime` for nonexistent/ambiguous DST times, `publishIssues` (blocking vs preview-only), `planReorder` (date swaps, undated posts stay on top, simulated order when imported posts move), `togglePin`, `setArchived`, `restoreOriginalOrder`. `instagramLimits.json` now has publish limits next to preview limits.
+- Editor: "· preview" on 3:4, preview-only notes for location and photo grid crop, DST hint.
+- PWA: `public/index.html` template, manifest generated from `brand.json` (`npm run build:web`), own placeholder icons (3×3 grid of 3:4 cells, no Instagram marks), service worker for same-origin static files only (API and media never cached), install guidance in Settings.
+- Long-press menu (View, Reorder, Pin/Unpin, Archive; planned: Edit, Cancel schedule, Mark as published, Remove from plan), also reachable via "More options" on the post screen.
+- Reorder mode: press-and-hold drag and drop, plus Move earlier/later buttons and accessibility actions; Done confirms date swaps; Cancel discards. Simulation banner with "Restore original order".
+- Calendar route, Highlights editor, Settings > Archive, fuller Settings (refresh, manual profile fields, plan links, storage cache, theme note, install, logout).
+
+### 9.2 Tests run
+
+- App: `npm test` 35/35 (domain + PWA manifest checks), `npm run typecheck` OK, `npm run build:web` OK.
+- Server: `npm test` 30/30 against local PostgreSQL 16, Redis and RustFS; `npm run typecheck` OK.
+- Browser (Chromium, 390×844, scripts in `e2e/`): dev login, upload and reload persistence; service worker active, manifest valid, offline reload shows "Could not reach the server"; long-press menu, pin, drag-and-drop reorder with date-swap confirmation (dates swapped and grid updated), calendar, new highlight, archive and restore.
+
+### 9.3 Decisions taken while implementing (within the spec, easy to change)
+
+- A post with a date must be publishable (OQ-20 default "every date means auto-publish"); preview-only content stays undated.
+- Undated posts dropped among dated ones return to the undated group with a notice; dates are never assigned or removed by reordering.
+- Pins: a new pin goes first; archiving removes the virtual pin.
+- Icons are a neutral placeholder until branding (§18).
+
+### 9.4 Not done yet / open issues
+
+- Instagram OAuth (Phase 2); reconnect/disconnect and account deletion are shown as unavailable.
+- IndexedDB per-user cache: not added; data is in memory and re-fetched (online-first). Add if load time needs it.
+- Video upload and cover frames on web are implemented but not yet tested in a browser with a real video.
+- Not tested on real iOS Safari / Android Chrome devices, installed PWA, or Lighthouse; layout is still the 430 px column.
+- Browser scripts are not in CI (they need the full backend).
+- Shared domain package between app and server (plan task 9) still deferred; the server keeps its own small copies of limits (carousel 10, 3:4).
+- Server-side HEIC conversion (OQ-25) not added; browsers that cannot decode HEIC show an unsupported-format error.
 
 
 Details per phase: `docs/IMPLEMENTATION_PLAN.md`.
