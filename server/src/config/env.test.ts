@@ -45,3 +45,8 @@ test('refuses dev login and insecure cookies in production', () => {
 test('rejects encryption keys that are not 32 bytes', () => {
   assert.throws(() => loadConfig({ ...base, TOKEN_ENCRYPTION_KEYS: `k1:${randomBytes(16).toString('base64')}` }), /32 bytes/);
 });
+
+test('treats empty values as unset (Instagram stays disabled)', () => {
+  const c = loadConfig({ ...base, INSTAGRAM_APP_ID: '', INSTAGRAM_APP_SECRET: '', INSTAGRAM_REDIRECT_URI: '', S3_PUBLIC_ENDPOINT: '' });
+  assert.equal(c.instagram.app, null);
+});
