@@ -1,6 +1,6 @@
 # InstaWise — Implementation plan for SPECS v0.4
 
-**Date:** 16 December 2026 • **Status:** proposal, waiting for Stefan's approval. No phase starts before approval.
+**Date:** 16 December 2026 • **Status:** approved by Stefan on 16 Dec 2026. Phase 1 in progress.
 **Inputs:** `docs/SPECS.md` v0.4 (incl. §19 open questions), `PROJECT_STATUS.md` (audit of 16 Dec).
 
 ## Principles
@@ -114,15 +114,6 @@ App Review / Advanced Access, compliant brand and domain (rename via `brand.json
 
 ---
 
-## Decisions needed from Stefan before or during Phase 1
+## Decisions (answered by Stefan, 16 Dec 2026)
 
-| ID | Question | Recommended |
-|---|---|---|
-| Plan | Approve this phased plan | Approve and start Phase 1 |
-| OQ-19 | What happens to the date when a scheduled post is cancelled? | Confirm, then move to undated group |
-| OQ-21 | Dev-only fixture login for development and tests | Yes, off in production |
-| OQ-24 | Backend in the same repo (`server/`) | Yes |
-| OQ-22 | Own domain needed from Phase 2 (OAuth, cookies); depends on brand choice | Pick a neutral working domain early |
-| OQ-11/12/13/15 | Treat 3:4 publishing, >10 carousel items, free-text location and photo grid crop as preview-only until Phase 2 proves otherwise | Yes |
-
-Everything else in `docs/SPECS.md` §19 can be settled with the proposed default and confirmed by Phase 2 results.
+Plan approved; OQ-19 (cancel → confirm → undated draft), OQ-21 (dev fixture login, off in production), OQ-24 (backend in `server/`) and OQ-11/12/13/15 (preview only until verified) decided as recommended. OQ-22 (own domain) is still open and needed before Phase 2. Remaining items in `docs/SPECS.md` §19 keep their proposed defaults.

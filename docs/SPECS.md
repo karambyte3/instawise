@@ -232,17 +232,17 @@ Development agent: treat this as the replacement for docs/SPECS.md v0.3; preserv
 
 ## 19. Audit findings and open questions (added 16 Dec 2026)
 
-Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as supplied and are unchanged. Details: `PROJECT_STATUS.md` (current state) and `docs/IMPLEMENTATION_PLAN.md` (phases). Items below are **open** until Stefan decides; record each answer in the relevant section, in this table and in the decision log below.
+Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as supplied and are unchanged. Details: `PROJECT_STATUS.md` (current state) and `docs/IMPLEMENTATION_PLAN.md` (phases). Items below are open until Stefan decides; record each answer in the relevant section, in this table and in the decision log below. **Decided 16 Dec 2026:** OQ-11, OQ-12, OQ-13, OQ-15, OQ-19, OQ-21, OQ-24 (see §19.3). The others keep their proposed default until Phase 2 results or a decision.
 
 ### 19.1 Conflicts with the Instagram publishing API (Meta docs read 16 Dec 2026, not yet tested on a real account)
 
 | ID | Spec says | Meta documentation says | Proposed default |
 |---|---|---|---|
-| OQ-11 | Feed crop aspects 4:5, 1:1, 1.91:1 **and 3:4** (§5) | Published images must be within **4:5 to 1.91:1**; 3:4 (0.75) is outside that range | Keep 3:4 for preview only; block publishing a 3:4 feed crop with a clear message (or auto-switch to 4:5 with confirmation) |
-| OQ-12 | Carousel limit follows Instagram (§5); `instagramLimits.json` has 20 | API carousels: **max 10** children; Reels cannot be carousel items | Enforce 10 for publishable carousels |
-| OQ-13 | Location is free text (§5) | API takes `location_id` (a Facebook Page ID with location data); not supported on carousel items | Location stays preview-only until a location search is proven to work with Instagram Login |
+| OQ-11 | Feed crop aspects 4:5, 1:1, 1.91:1 **and 3:4** (§5) | Published images must be within **4:5 to 1.91:1**; 3:4 (0.75) is outside that range | **Decided:** 3:4 is preview only until Phase 2 proves otherwise; block publishing a 3:4 feed crop with a clear message (or auto-switch to 4:5 with confirmation) |
+| OQ-12 | Carousel limit follows Instagram (§5); `instagramLimits.json` has 20 | API carousels: **max 10** children; Reels cannot be carousel items | **Decided:** more than 10 items is preview only; publishable carousels max 10 |
+| OQ-13 | Location is free text (§5) | API takes `location_id` (a Facebook Page ID with location data); not supported on carousel items | **Decided:** location is preview only until proven to work with Instagram Login |
 | OQ-14 | Reel length follows Instagram; config has 180 s | API Reels: 3 s – 15 min, MP4/MOV, max 300 MB, 23–60 fps | Use API values once tested in Phase 2 |
-| OQ-15 | Grid crop adjustable for photos (§5); config `photoGridCropAdjustable: true` | No API parameter for a photo's 3:4 grid thumbnail; Reels have `cover_url` / `thumb_offset` | Lock photo/carousel grid crop to center for publishable posts (the existing §5 fallback) |
+| OQ-15 | Grid crop adjustable for photos (§5); config `photoGridCropAdjustable: true` | No API parameter for a photo's 3:4 grid thumbnail; Reels have `cover_url` / `thumb_offset` | **Decided:** photo/carousel grid crop is preview only; published result is center (existing §5 fallback) until Phase 2 proves otherwise |
 | OQ-16 | Publishing limit "historical 50/24h" (§12) | Same page says **100** (rate-limit section) and **50** (carousel section) | Read `content_publishing_limit` at runtime; never hard-code |
 | OQ-17 | Three friends via "permitted Meta tester roles" (§2) | Standard Access works for accounts with a role on the app; serving accounts you do not own appears to need Advanced Access via App Review (privacy policy URL, screencast per permission) | Verify in Phase 2 that the friends can log in as app testers in development mode before inviting them |
 | OQ-18 | Video publishing (§12) | Resumable upload is documented only for Facebook Login apps; Instagram Login publishes from a public `video_url` | Presigned R2 URL with enough lifetime; test early in Phase 2 |
@@ -251,12 +251,12 @@ Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as s
 
 | ID | Gap | Proposed default |
 |---|---|---|
-| OQ-19 | "Cancellation returns to draft" (§7), but `draft` meant "no date" and dates must never be silently removed (§4) | Cancel asks for confirmation and moves the post to the undated group; or keep the date with auto-publish off (needs a new state). Decision needed |
+| OQ-19 | "Cancellation returns to draft" (§7), but `draft` meant "no date" and dates must never be silently removed (§4) | **Decided:** cancel asks for confirmation, then the post becomes a draft and moves to the undated group |
 | OQ-20 | Can a dated post be published manually (reminder-style), or does every date mean auto-publish? v0.3 local reminders are gone | Every date means auto-publish; Mark as published stays for posts published outside the app |
-| OQ-21 | Mandatory Instagram login and no manual profile mode (§1), but development and automated tests need data without a real account | Dev-only fixture login behind a server flag that is off in production; existing mock data becomes test fixtures |
+| OQ-21 | Mandatory Instagram login and no manual profile mode (§1), but development and automated tests need data without a real account | **Decided:** dev-only fixture login behind a server flag that is off in production; existing mock data becomes test fixtures |
 | OQ-22 | Separate PWA host (Cloudflare Pages) and API host (VPS) with HttpOnly cookies (§15, §16) | Both on subdomains of one own domain from Phase 2 (OAuth redirect and same-site cookies need it); domain choice depends on the brand decision (§18) |
 | OQ-23 | "MVP" is still used in §4–§6 although releases are now v0.5 beta / v1.0 | Read "MVP" as "v0.5 private beta" |
-| OQ-24 | Repository layout for the backend (§10 says modular monolith, not where it lives) | Same repository: existing Expo app stays at the root, backend in `server/`, shared pure domain code extracted to a workspace package when the backend first needs it |
+| OQ-24 | Repository layout for the backend (§10 says modular monolith, not where it lives) | **Decided:** same repository; Expo app stays at the root, backend in `server/`; shared pure domain code extracted to a workspace package when the backend first needs it |
 | OQ-25 | Server-side HEIC conversion: common image libraries ship without HEIC decoding | Convert in the browser where supported (Safari); verify a server converter in Phase 2 before relying on it |
 
 ### 19.3 Decision log additions
@@ -267,3 +267,8 @@ Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as s
 | 2026-12-16 | Existing Expo app, domain logic, UI and tests are kept and adapted, not rewritten | Spec §10, §18 and Stefan's instruction |
 | 2026-12-16 | Client SQLite (step 3) is not kept as a store of record; its schema informs the Prisma schema | Spec §10: PostgreSQL is authoritative; no second authoritative database |
 | 2026-12-16 | Instagram Sans is no longer planned; system font stays (font files were never added) | Spec §10: no unlicensed fonts in shared builds |
+| 2026-12-16 | Implementation plan (`docs/IMPLEMENTATION_PLAN.md`) approved; Phase 1 starts | Stefan |
+| 2026-12-16 | Cancelling a scheduled post: confirm, then draft in the undated group (OQ-19) | Stefan; no silent date changes elsewhere |
+| 2026-12-16 | Dev-only fixture login with demo data, off in production (OQ-21) | Stefan; development and tests need data without a real account |
+| 2026-12-16 | Backend lives in the same repository under `server/` (OQ-24) | Stefan |
+| 2026-12-16 | 3:4 feed crop, carousels over 10 items, location and photo grid crop are preview only until verified on a real account (OQ-11, 12, 13, 15) | Stefan; matches current Meta docs, avoids promising unpublishable results |
