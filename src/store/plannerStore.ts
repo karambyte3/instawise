@@ -43,6 +43,14 @@ interface PlannerState {
   /** Reorder mode "Done": order and date swaps in one request (SPECS §4). */
   commitReorder: (plan: ReorderPlan) => Promise<void>;
   markPublished: (postId: string) => Promise<void>;
+  /** Publish now (SPECS §7); the caller confirms first. */
+  publishNow: (postId: string) => Promise<void>;
+  /** Retry after a failure (SPECS §7, §12). */
+  retryPublish: (postId: string) => Promise<void>;
+  /** Answer a suggested match with a post published outside the app (SPECS §8). */
+  resolveMatch: (postId: string, same: boolean) => Promise<void>;
+  /** Unread in-app notifications (SPECS §7). */
+  unreadNotifications: number;
   replaceHighlights: (items: { id?: string; title: string; coverAssetId: string | null }[]) => Promise<void>;
   updateProfileFields: (fields: { category?: string; links?: Profile['links'] }) => Promise<void>;
   /** Re-import from Instagram in the background, then reload. */
@@ -86,7 +94,12 @@ const EMPTY = {
   assets: {},
   gridVariant: EMPTY_VARIANT,
   connection: 'none' as ConnectionState,
+  unreadNotifications: 0,
 };
+
+/** While a post is publishing, the app re-checks the server this often to show the outcome. */
+const PUBLISHING_POLL_MS = 10_000;
+let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
 const byId = (assets: MediaAsset[]) => Object.fromEntries(assets.map((a) => [a.id, a]));
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -108,6 +121,8 @@ function applySnapshot(s: PlannerSnapshot) {
 export const usePlannerStore = create<PlannerState>((set, get) => {
   const signedOut = () => {
     setCsrfToken(null);
+    if (pollTimer) clearTimeout(pollTimer);
+    pollTimer = null;
     set({ ...EMPTY, auth: 'signedOut', offline: false });
   };
   setUnauthorizedHandler(() => {
@@ -161,7 +176,16 @@ export const usePlannerStore = create<PlannerState>((set, get) => {
     refresh: async () => {
       if (get().status !== 'ready') set({ status: 'loading' });
       try {
-        set(applySnapshot(await plannerApi.snapshot()));
+        const [snapshot, notes] = await Promise.all([plannerApi.snapshot(), plannerApi.notifications().catch(() => null)]);
+        set({ ...applySnapshot(snapshot), ...(notes ? { unreadNotifications: notes.unread } : {}) });
+        // Follow posts that are being published until they finish (the worker runs on the server).
+        if (pollTimer) clearTimeout(pollTimer);
+        pollTimer = null;
+        if (snapshot.posts.some((p) => p.status === 'publishing')) {
+          pollTimer = setTimeout(() => {
+            if (get().auth === 'signedIn') void get().refresh();
+          }, PUBLISHING_POLL_MS);
+        }
       } catch (e) {
         if (e instanceof ApiError && e.status === 0) {
           // Keep showing the last data, but make the lost connection explicit.
@@ -234,6 +258,25 @@ export const usePlannerStore = create<PlannerState>((set, get) => {
       const post = get().posts.find((p) => p.id === postId);
       if (!post || post.revision === undefined) return;
       await mutate(() => plannerApi.markPublished(postId, post.revision!));
+    },
+
+    publishNow: async (postId) => {
+      const post = get().posts.find((p) => p.id === postId);
+      if (!post || post.revision === undefined) return;
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      await mutate(() => plannerApi.publishNow(postId, post.revision!, timezone));
+    },
+
+    retryPublish: async (postId) => {
+      const post = get().posts.find((p) => p.id === postId);
+      if (!post || post.revision === undefined) return;
+      await mutate(() => plannerApi.retryPublish(postId, post.revision!));
+    },
+
+    resolveMatch: async (postId, same) => {
+      const post = get().posts.find((p) => p.id === postId);
+      if (!post || post.revision === undefined) return;
+      await mutate(() => (same ? plannerApi.confirmMatch(postId, post.revision!) : plannerApi.rejectMatch(postId, post.revision!)));
     },
 
     replaceHighlights: async (items) => {

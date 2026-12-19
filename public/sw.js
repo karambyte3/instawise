@@ -1,12 +1,13 @@
 /*
- * Service worker (SPECS §10): caches the static app shell only.
+ * Service worker (SPECS §10): caches the static app shell only, and shows Web Push
+ * notifications (SPECS §7).
  * - Same-origin GET requests only. The API and media live on other origins (API host, R2
  *   presigned URLs) and are never touched, so private responses are never cached or shared.
  * - Hashed bundles and icons: cache first (their URLs change when their content changes).
  * - Page loads: network first, falling back to the cached shell when offline. The app then
  *   shows that the connection is lost; there is no offline editing.
  */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL_CACHE = `shell-${VERSION}`;
 const STATIC_CACHE = `static-${VERSION}`;
 const SHELL_URL = '/';
@@ -73,4 +74,43 @@ self.addEventListener('fetch', (event) => {
       ),
     );
   }
+});
+
+/*
+ * Web Push (SPECS §7). Payloads carry only a title, a short message and an in-app path (no
+ * captions). Tapping opens the relevant post. The in-app history is the record; push is optional.
+ */
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = {};
+  }
+  const title = data.title || 'Publishing update';
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: data.body || '',
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag: data.id || undefined,
+      data: { url: typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/' },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || '/', self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+      for (const w of windows) {
+        if (w.url.startsWith(self.location.origin) && 'focus' in w) {
+          w.navigate(url);
+          return w.focus();
+        }
+      }
+      return self.clients.openWindow(url);
+    }),
+  );
 });

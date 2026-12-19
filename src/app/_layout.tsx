@@ -86,6 +86,7 @@ export default function RootLayout() {
               <Stack.Screen name="calendar" />
               <Stack.Screen name="highlights" />
               <Stack.Screen name="archive" />
+              <Stack.Screen name="notifications" />
             </Stack>
           </View>
         )}

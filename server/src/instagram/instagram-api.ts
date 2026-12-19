@@ -75,8 +75,40 @@ export class MetaApiError extends Error {
   }
 
   get isTransient() {
-    return this.status >= 500 || this.status === 429 || this.code === 4 || this.code === 17 || this.code === 32;
+    return this.status >= 500 || this.status === 429 || this.code === 4 || this.code === 17 || this.code === 32 || this.code === 2;
   }
+
+  /** The account reached its publishing quota (code 9, or the documented subcode 2207042). */
+  get isQuota() {
+    return this.code === 9 || this.subcode === 2207042;
+  }
+
+  /** Meta error subcode, when it sent one. */
+  subcode?: number;
+
+  /**
+   * No HTTP answer or a server error: the request may or may not have taken effect at Meta.
+   * For media_publish this means the outcome must be checked before anything is repeated.
+   */
+  get isAmbiguous() {
+    return this.status >= 500 || this.status === 0;
+  }
+}
+
+/** Container processing state (IG Container `status_code`). */
+export type ContainerStatus = 'IN_PROGRESS' | 'FINISHED' | 'PUBLISHED' | 'ERROR' | 'EXPIRED';
+
+/** Parameters of `POST /{ig-user-id}/media` the app uses (Content Publishing docs, read 19 Dec 2026). */
+export interface ContainerParams {
+  image_url?: string;
+  video_url?: string;
+  media_type?: 'REELS' | 'CAROUSEL' | 'VIDEO';
+  is_carousel_item?: boolean;
+  children?: string[];
+  caption?: string;
+  cover_url?: string;
+  thumb_offset?: number;
+  share_to_feed?: boolean;
 }
 
 /** A login token; `expiresIn` 0 means it does not expire (system-user tokens by default). */
@@ -123,6 +155,8 @@ type Fetch = typeof fetch;
 export class InstagramApi {
   /** Replaceable in tests. */
   fetchImpl: Fetch = (...args) => fetch(...args);
+  /** Per-request timeout; media_publish can take a while for large Reels. */
+  timeoutMs = 60_000;
 
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {}
 
@@ -263,6 +297,43 @@ export class InstagramApi {
     return { bytes, contentType: res.headers.get('content-type') ?? 'application/octet-stream' };
   }
 
+  // ---- Publishing (SPECS §12, Phase 4) -----------------------------------------------------
+
+  /** Creates a media container; Meta fetches `image_url` / `video_url` itself. Returns the container ID. */
+  async createContainer(token: string, igUserId: string, params: ContainerParams): Promise<string> {
+    const body: Record<string, string> = {};
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined) continue;
+      body[k] = Array.isArray(v) ? v.join(',') : String(v);
+    }
+    const json = await this.post(`/${encodeURIComponent(igUserId)}/media`, token, body);
+    if (json.id === undefined) throw new MetaApiError(502, undefined, undefined, 'Container response without ID');
+    return String(json.id);
+  }
+
+  async containerStatus(token: string, containerId: string): Promise<{ statusCode: ContainerStatus; status?: string }> {
+    const json = await this.get(`/${encodeURIComponent(containerId)}`, token, { fields: 'status_code,status' });
+    return { statusCode: String(json.status_code ?? 'IN_PROGRESS') as ContainerStatus, status: json.status ? String(json.status) : undefined };
+  }
+
+  /**
+   * Publishes a finished container. Returns the Instagram media ID. A network failure is
+   * reported with status 0 (ambiguous): the caller must check what happened before retrying.
+   */
+  async publishContainer(token: string, igUserId: string, creationId: string): Promise<string> {
+    const json = await this.post(`/${encodeURIComponent(igUserId)}/media_publish`, token, { creation_id: creationId }, true);
+    if (json.id === undefined) throw new MetaApiError(0, undefined, undefined, 'Publish response without media ID');
+    return String(json.id);
+  }
+
+  /** Current publishing quota (`content_publishing_limit`); null if Meta does not answer it. */
+  async publishingLimit(token: string, igUserId: string): Promise<{ used: number; total: number; windowSec: number } | null> {
+    const json = await this.get(`/${encodeURIComponent(igUserId)}/content_publishing_limit`, token, { fields: 'quota_usage,config' });
+    const row = ((json.data as Array<{ quota_usage?: number; config?: { quota_total?: number; quota_duration?: number } }>) ?? [])[0];
+    if (!row || typeof row.quota_usage !== 'number' || typeof row.config?.quota_total !== 'number') return null;
+    return { used: row.quota_usage, total: row.config.quota_total, windowSec: row.config.quota_duration ?? 86400 };
+  }
+
   // ---- internals ------------------------------------------------------------------------
 
   private graphUrl(path: string) {
@@ -277,6 +348,18 @@ export class InstagramApi {
     url.searchParams.set('access_token', token);
     url.searchParams.set('appsecret_proof', createHmac('sha256', this.app.appSecret).update(token).digest('hex'));
     return this.request(url);
+  }
+
+  /**
+   * Graph POST (form body). `ambiguousOnNetworkError` makes a lost connection a status-0 error,
+   * because the request may have reached Meta (used for media_publish).
+   */
+  private post(path: string, token: string, params: Record<string, string>, ambiguousOnNetworkError = false) {
+    const url = this.graphUrl(path);
+    const body = new URLSearchParams(params);
+    body.set('access_token', token);
+    body.set('appsecret_proof', createHmac('sha256', this.app.appSecret).update(token).digest('hex'));
+    return this.request(url, { method: 'POST', body, headers: { 'content-type': 'application/x-www-form-urlencoded' } }, ambiguousOnNetworkError);
   }
 
   private async withFieldFallback(
@@ -298,14 +381,16 @@ export class InstagramApi {
     return { accessToken: String(json.access_token), expiresIn: Number(json.expires_in ?? 0) };
   }
 
-  private async request(url: URL, init: RequestInit = {}): Promise<Record<string, unknown>> {
+  private async request(url: URL, init: RequestInit = {}, ambiguousOnNetworkError = false): Promise<Record<string, unknown>> {
     let res: Response;
+    let text: string;
     try {
-      res = await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(20_000) });
+      res = await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
+      text = await res.text();
     } catch {
-      throw new MetaApiError(503, undefined, undefined, 'Meta could not be reached');
+      // Status 0: no answer. The request may still have reached Meta.
+      throw new MetaApiError(ambiguousOnNetworkError ? 0 : 503, undefined, undefined, 'Meta could not be reached');
     }
-    const text = await res.text();
     let json: Record<string, unknown> = {};
     try {
       json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
@@ -313,10 +398,12 @@ export class InstagramApi {
       /* non-JSON error page */
     }
     if (!res.ok || json.error) {
-      const err = (json.error ?? {}) as { message?: string; type?: string; code?: number };
-      const message = err.message ?? (typeof json.error_message === 'string' ? json.error_message : `HTTP ${res.status}`);
+      const err = (json.error ?? {}) as { message?: string; type?: string; code?: number; error_subcode?: number; error_user_msg?: string };
+      const message = err.error_user_msg ?? err.message ?? (typeof json.error_message === 'string' ? json.error_message : `HTTP ${res.status}`);
       const code = err.code ?? (typeof json.code === 'number' ? json.code : undefined);
-      throw new MetaApiError(res.status, code, err.type ?? (json.error_type as string | undefined), message);
+      const e = new MetaApiError(res.status, code, err.type ?? (json.error_type as string | undefined), message);
+      e.subcode = err.error_subcode;
+      throw e;
     }
     return json;
   }

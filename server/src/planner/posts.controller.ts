@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 
@@ -10,6 +10,7 @@ import { toApiPost } from './mappers.js';
 import {
   PatchPostTextSchema,
   PostContentSchema,
+  PublishNowSchema,
   RevisionSchema,
   UpdatePostSchema,
   type PatchPostText,
@@ -78,6 +79,54 @@ export class PostsController {
     @Body(new ZodPipe(RevisionSchema)) body: z.infer<typeof RevisionSchema>,
   ) {
     return this.planner.cancelSchedule(ownerId, id, body.revision);
+  }
+
+  /** Publish now (SPECS §7). The client confirms first; `timezone` is used if the post has none. */
+  @Post(':id/publish-now')
+  @HttpCode(200)
+  publishNow(
+    @CurrentUserId() ownerId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodPipe(PublishNowSchema)) body: z.infer<typeof PublishNowSchema>,
+  ) {
+    return this.planner.publishNow(ownerId, id, body.revision, body.timezone);
+  }
+
+  /** Retry a failed post (SPECS §7, §12). */
+  @Post(':id/retry')
+  @HttpCode(200)
+  retry(
+    @CurrentUserId() ownerId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodPipe(RevisionSchema)) body: z.infer<typeof RevisionSchema>,
+  ) {
+    return this.planner.retry(ownerId, id, body.revision);
+  }
+
+  @Get(':id/attempts')
+  attempts(@CurrentUserId() ownerId: string, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.planner.attempts(ownerId, id);
+  }
+
+  /** Posts published outside the app (SPECS §8): confirm or reject a suggested match. */
+  @Post(':id/match/confirm')
+  @HttpCode(200)
+  confirmMatch(
+    @CurrentUserId() ownerId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodPipe(RevisionSchema)) body: z.infer<typeof RevisionSchema>,
+  ) {
+    return this.planner.confirmMatch(ownerId, id, body.revision);
+  }
+
+  @Post(':id/match/reject')
+  @HttpCode(200)
+  rejectMatch(
+    @CurrentUserId() ownerId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodPipe(RevisionSchema)) body: z.infer<typeof RevisionSchema>,
+  ) {
+    return this.planner.rejectMatch(ownerId, id, body.revision);
   }
 
   @Post(':id/remove')

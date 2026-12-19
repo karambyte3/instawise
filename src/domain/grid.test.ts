@@ -190,3 +190,26 @@ test('corrected Instagram order: saved once, new imports on top, hidden posts ke
 
   assert.deepEqual(ids(orderProfileGrid(posts, resetImportedOrder(corrected))), ['p1', 'a', 'b']);
 });
+
+test('a planned post published by the app takes the place of its Instagram post (one cell, no marker)', () => {
+  const live: Post = {
+    ...planned('live', '2026-12-10T10:00:00Z'),
+    status: 'published',
+    remoteId: 'ig-live',
+    publishedAt: '2026-12-10T10:00:05Z',
+  };
+  const marked: Post = { ...planned('marked', '2026-12-09T10:00:00Z'), status: 'published' };
+  const posts = [imported('old', '2026-12-01T10:00:00Z'), imported('new', '2026-12-12T10:00:00Z'), live, marked, planned('next', '2026-12-20T10:00:00Z')];
+  const order = orderProfileGrid(posts, variant()).map((p) => p.id);
+  assert.deepEqual(order, ['next', 'new', 'live', 'old'], 'published planned post sits among Instagram posts by time; manual "mark as published" without remote ID stays hidden');
+  const plan = planReorder(posts, variant(), ['live', 'next', 'new', 'old']);
+  assert.equal(plan.scheduleChanges.length, 0, 'a published post never gets a date swap');
+});
+
+test('equal scheduled times: shown in the order the server publishes them (created first = lower)', () => {
+  const at = '2026-12-20T10:00:00Z';
+  const a = { ...planned('a', at), createdAt: '2026-12-01T00:00:00Z' };
+  const b = { ...planned('b', at), createdAt: '2026-12-02T00:00:00Z' };
+  const c = { ...planned('c', at), createdAt: '2026-12-02T00:00:00Z' };
+  assert.deepEqual(orderProfileGrid([a, c, b], variant()).map((p) => p.id), ['c', 'b', 'a']);
+});

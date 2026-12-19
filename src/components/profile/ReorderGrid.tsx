@@ -4,7 +4,7 @@ import { Animated, PanResponder, Platform, Pressable, StyleSheet, View, type Ges
 
 import { CroppedImage } from '@/components/media/CroppedImage';
 import { gridThumbnailRect } from '@/domain/crop';
-import { thumbnailAssetId } from '@/domain/grid';
+import { isOnInstagram, thumbnailAssetId } from '@/domain/grid';
 import type { MediaAsset, Post } from '@/domain/types';
 import { stillSource } from '@/media/resolveSource';
 import { AppText } from '@/theme/AppText';
@@ -43,7 +43,9 @@ export function ReorderGrid({ pinned, items, assets, width, lockedIds, onMove, o
   // otherwise three cells no longer fit in a row.
   const [measured, setMeasured] = useState<number | null>(null);
   const available = Math.min(width, measured ?? width);
-  const cellWidth = Math.floor(((available - grid.gap * (grid.columns - 1)) / grid.columns) * 100) / 100;
+  // Keep 2px spare: with browser zoom (e.g. 125%) the browser rounds cell widths to device
+  // pixels, and an exact fit then pushes the third cell to the next row.
+  const cellWidth = Math.floor(((available - 2 - grid.gap * (grid.columns - 1)) / grid.columns) * 100) / 100;
   const cellHeight = cellWidth / grid.cellAspectRatio;
   const [selected, setSelected] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; from: number; hover: number } | null>(null);
@@ -225,7 +227,7 @@ export function ReorderGrid({ pinned, items, assets, width, lockedIds, onMove, o
                 <View pointerEvents="none" style={[styles.badge, { backgroundColor: colors.overlayScrim }]}>
                   <MaterialCommunityIcons name="lock-outline" size={12} color={colors.onMedia} />
                 </View>
-              ) : post.origin === 'imported' ? (
+              ) : isOnInstagram(post) ? (
                 <View pointerEvents="none" style={[styles.badge, { backgroundColor: colors.overlayScrim }]}>
                   <AppText variant="caption1" style={{ color: colors.onMedia }}>
                     Published

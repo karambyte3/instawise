@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { profileMetadata } from './connection.service.js';
 import { ConnectionService } from './connection.service.js';
 import { InstagramApi, MetaApiError, type IgMedia } from './instagram-api.js';
+import { MatchService } from './match.service.js';
 
 /** Largest image cached from Instagram's CDN. */
 const MAX_CACHE_BYTES = 15 * 1024 ** 2;
@@ -23,6 +24,9 @@ export interface SyncResult {
   cacheFailures: number;
   pages: number;
   complete: boolean;
+  /** New imported posts merged with planned posts / waiting for confirmation (SPECS §8). */
+  matched: number;
+  pendingMatches: number;
 }
 
 export class NotConnectedError extends Error {}
@@ -41,6 +45,7 @@ export class ImportService {
     private readonly api: InstagramApi,
     private readonly connections: ConnectionService,
     private readonly storage: StorageService,
+    private readonly matcher: MatchService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -51,7 +56,8 @@ export class ImportService {
     if (!profile) throw new NotConnectedError('No profile');
     await this.prisma.profile.update({ where: { id: profile.id }, data: { syncState: 'syncing' } });
 
-    const result: SyncResult = { imported: 0, updated: 0, cached: 0, cacheFailures: 0, pages: 0, complete: false };
+    const result: SyncResult = { imported: 0, updated: 0, cached: 0, cacheFailures: 0, pages: 0, complete: false, matched: 0, pendingMatches: 0 };
+    const created: string[] = [];
     try {
       // Profile fields; manual ones are kept.
       const me = await this.api.profile(access.token, access.igUserId);
@@ -76,11 +82,17 @@ export class ImportService {
         for (const item of page.data) {
           if (seen >= this.config.instagram.importLimit) break;
           seen++;
-          await this.upsertMedia(userId, profile.id, access.token, item, result);
+          const id = await this.upsertMedia(userId, profile.id, access.token, item, result);
+          if (id) created.push(id);
         }
         after = page.after;
       } while (after && seen < this.config.instagram.importLimit);
       result.complete = after === null;
+
+      // Posts published outside the app (SPECS §8): match new imports against open plans.
+      const m = await this.matcher.matchNew(userId, profile.id, created);
+      result.matched = m.matched;
+      result.pendingMatches = m.pending;
 
       await this.prisma.profile.update({
         where: { id: profile.id },
@@ -94,7 +106,8 @@ export class ImportService {
     }
   }
 
-  private async upsertMedia(userId: string, profileId: string, token: string, item: IgMedia, result: SyncResult) {
+  /** Returns the ID of a newly created imported post, or null. */
+  private async upsertMedia(userId: string, profileId: string, token: string, item: IgMedia, result: SyncResult): Promise<string | null> {
     const kind = kindOf(item);
     let mediaIds: string[] = [];
     let coverAssetId: string | null = null;
@@ -125,15 +138,16 @@ export class ImportService {
     const existing = await this.prisma.post.findUnique({ where: { profileId_remoteId: { profileId, remoteId: item.id } } });
     if (existing) {
       // A planned post published by the app already owns this remote ID (Phase 4 reconciliation).
-      if (existing.origin === 'planned') return;
+      if (existing.origin === 'planned') return null;
       await this.prisma.post.update({ where: { id: existing.id }, data: { ...data, revision: { increment: 1 } } });
       result.updated++;
-    } else {
-      await this.prisma.post.create({
-        data: { ...data, ownerId: userId, profileId, origin: 'imported', status: 'published', remoteId: item.id },
-      });
-      result.imported++;
+      return null;
     }
+    const post = await this.prisma.post.create({
+      data: { ...data, ownerId: userId, profileId, origin: 'imported', status: 'published', remoteId: item.id },
+    });
+    result.imported++;
+    return post.id;
   }
 
   /**

@@ -55,6 +55,12 @@ export type PatchPostText = z.infer<typeof PatchPostTextSchema>;
 
 export const RevisionSchema = z.strictObject({ revision: z.number().int().min(1) });
 
+export const PublishNowSchema = z.strictObject({
+  revision: z.number().int().min(1),
+  /** The browser's IANA timezone, stored if the post had no date yet (SPECS §7). */
+  timezone: z.string().max(64).refine(isTimeZone, 'unknown IANA timezone'),
+});
+
 export const GridSchema = z.strictObject({
   revision: z.number().int().min(1),
   pinnedPostIds: z.array(z.uuid()).max(3),

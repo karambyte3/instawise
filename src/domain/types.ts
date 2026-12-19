@@ -119,6 +119,10 @@ export interface Post {
   revision?: number;
   /** Manual-match ambiguity for posts published outside the app (SPECS §8). */
   matchState?: 'none' | 'pending' | 'confirmed';
+  /** Imported post that may be this planned post (matchState pending). */
+  matchCandidateId?: string;
+  /** Why publishing failed or is paused (status failed), as shown to the user (SPECS §7). */
+  publishError?: string;
   createdAt?: string;
   updatedAt?: string;
 }

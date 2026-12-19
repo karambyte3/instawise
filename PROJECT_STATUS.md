@@ -1,8 +1,8 @@
 # InstaWise — Project status
 
-**Updated:** 16 December 2026 (Phase 0 audit; Phase 1 backend; Phase 3 PWA and cloud planner; Phase 2 Instagram login code)
+**Updated:** 19 December 2026 (Phase 0 audit; Phase 1 backend; Phase 3 PWA and cloud planner; Phase 2 Instagram login code; Phase 4 publishing worker)
 **Specification:** `docs/SPECS.md` v0.4 (replaces v0.3). Plan: `docs/IMPLEMENTATION_PLAN.md`.
-**Scope:** §1–§6 are the Phase 0 audit (documentation only). §7, §9 and §10 record the code phases that followed.
+**Scope:** §1–§6 are the Phase 0 audit (documentation only). §7, §9, §10 and §11 record the code phases that followed.
 
 Labels: **[Verified]** checked today by reading or running the code; **[Verified earlier]** checked in an earlier session, not re-run today; **[Not verified]** claim or assumption.
 
@@ -163,7 +163,7 @@ Integration tests cover: 401 without session or with a forged cookie; users see 
 
 - Phase 2: code done and tested against a fake Meta server (§10). The real-account check needs the API running on HTTPS at the registered redirect URI (§10.3).
 - Phase 3 leftovers (see §9.4) can be finished alongside Phase 2.
-- Phase 4 (publishing worker) builds on the durable schedule already in PostgreSQL; reorder date swaps and cancel will then also move/cancel jobs.
+- Phase 4 (publishing worker) is done against a fake Meta server (§11). Real publishing needs Stefan's account and his OK per test post.
 
 ## 9. Phase 3 — PWA shell and cloud planner (16 Dec 2026)
 
@@ -235,3 +235,45 @@ The first real login on Stefan's PC failed with "Invalid platform app": the Meta
 - Decided 16 Dec (Stefan): first check from his PC through a temporary tunnel, steps in `docs/POC_LOCAL.md` (gateway `server/scripts/poc-gateway.mjs` serves the PWA and `/api` on one origin). Stefan enters the app ID/secret in `server/.env` himself.
 - Then: log in with the tester account, run the checklist in `docs/META_API_NOTES.md`, and only with Stefan's explicit OK per post, the publishing probes (Phase 2 task 5).
 - Not done yet: data deletion callback (Phase 6), imported videos are not copied (only their cover), deleted Instagram posts are not yet removed from the grid on re-sync, imports stop at `INSTAGRAM_IMPORT_LIMIT`.
+
+## 11. Phase 4 — Publishing worker (19 Dec 2026)
+
+Built on Phase 1–3 (branch of PR 3). Tested against a fake Meta Graph API that follows the documented request and response shapes; **nothing has been published to a real Instagram account yet**.
+
+### 11.1 How it works
+
+- **PostgreSQL is the record** (SPECS §10, §12). A scheduled post is a row with `status = scheduled` and `scheduledAt`. The worker's sweep (`PUBLISH_SWEEP_MS`, 5 s) reads due posts and stalled attempts from PostgreSQL and turns them into BullMQ jobs. Jobs are only wake-up signals with deterministic IDs; a stale or duplicate job does nothing. This replaces a separate outbox table (the "or equivalent" in §12 step 2); `outbox_events` stays unused.
+- **Claim** (`PublisherService.claim`): in one transaction, with the profile row locked, the oldest due post of the account (ties: created first, then ID) becomes `publishing` and gets a `PublishAttempt` with idempotency key `<postId>:<revision>`. Only one attempt per account runs at a time. Cancelled, rescheduled, already published or match-pending posts are no-ops.
+- **Attempt steps**, each saved before and after it happens, under a lease (`PUBLISH_LEASE_MS`) with fencing so only one worker writes: validate (connection, media, format, caption, `content_publishing_limit`) → publish-ready media (`MediaPreparer`: photos cropped to the planned feed crop with sharp and stored as JPEG derivatives; videos sent as uploaded; presigned URLs for Meta valid `PUBLISH_MEDIA_URL_TTL_SEC`) → containers (carousel children one by one, then the parent once all children are `FINISHED`) → wait for `FINISHED` with bounded backoff → `media_publish`.
+- **No double publishing:** `publishRequestedAt` is saved just before `media_publish`. A lost response, a 5xx or a worker crash after that point never repeats the call: the worker asks Meta for the container status. `PUBLISHED` → finds the media by caption and time and finishes; `FINISHED` → not published, safe to publish; still unknown after several checks → `needs_manual_resolution` (post `failed`, user told to check Instagram). A later Retry checks again before publishing anything.
+- **Failures:** transient errors retry with exponential backoff (`PUBLISH_RETRY_BASE_MS`, `PUBLISH_MAX_ATTEMPTS`); quota waits; permanent errors and auth errors make the post `failed` with a readable reason (`publishError`); auth errors also mark the connection `needs_reconnect`. A token that can no longer be decrypted also means reconnect.
+- **Success:** post `published` with the Instagram media ID; an imported duplicate with that ID is removed; profile re-import queued; notification.
+- **Recovery:** after a worker crash the lease expires and the sweep resumes the attempt; after a Redis flush or restart the sweep re-creates the jobs; posts still unpublished `PUBLISH_OVERDUE_MS` after their time raise one "delayed" notification and an error log.
+- **Posts published outside the app** (SPECS §8, `MatchService` after each import): new imported posts are compared with open planned posts by normalised caption, time window (36 h), type and child count, then image hash (dHash) for posts without caption. Only one caption match with the same type and time is merged automatically; anything less sets `matchState = pending` (the post is never published automatically while pending) and asks the user. Confirm merges, Reject keeps both and never suggests that pair again.
+- **Disconnect** (SPECS §9): scheduled posts become `failed` with "publishing is paused", keeping their dates; reconnecting does not resume them.
+- **Notifications** (SPECS §7): stored first (`notifications` table, `GET /notifications`, mark read), then optional Web Push (VAPID keys `VAPID_*`; without them push is off). Push payloads hold only a title, a short message and the in-app path, never captions. Gone subscriptions are deleted.
+
+### 11.2 API added
+
+`POST /posts/:id/publish-now` (date becomes now, needs the browser timezone for undated drafts), `POST /posts/:id/retry`, `GET /posts/:id/attempts`, `POST /posts/:id/match/confirm`, `POST /posts/:id/match/reject`, `GET /notifications`, `POST /notifications/read`, `GET /notifications/push`, `POST|DELETE /notifications/push/subscriptions`. Posts now carry `publishError` and `matchCandidateId`. Migration `publishing_worker`.
+
+### 11.3 App
+
+- Post screen: status box (draft / scheduled with Publish now / publishing, refreshing by itself every 10 s / failed with reason and Retry / match to confirm with Same post and Different post / published).
+- Long-press menu: Publish now (with confirmation) and Retry publishing; actions are hidden while the post is publishing or when Instagram is not connected.
+- Grid: a planned post published by the app sits among the Instagram posts by time, without a planned marker, and is not touched by date swaps; equal scheduled times follow the server's publishing order; "Confirm match" marker.
+- Notifications screen (Settings → Notifications) and a push on/off button with feature detection (iPhone: only after adding to the Home Screen). The service worker shows push notifications and opens the post on tap.
+- Demo (dev login) scheduled posts now use dates relative to today, so the worker does not treat them as overdue.
+
+### 11.4 Tests run (19 Dec 2026, cloud container)
+
+- Server `npm test`: 67/67, including `publishing.test.ts` (18 cases: photo with crop and hashtags, carousel order and caption placement, Reel with processing wait and cover, lost publish response, 5xx without publish, unverifiable outcome → manual → retry without republishing, transient and permanent errors, expired token, quota, cancel/reschedule/edit-while-publishing, one attempt per account and tie-break, concurrent claims, publish now, ownership, disconnect, external match merge/pending/confirm/reject, push subscriptions), `publishing-recovery.test.ts` (5 cases with real worker processes: Redis flushed while a Reel processes, worker SIGKILLed during `media_publish`, worker SIGKILLed during processing, two workers racing, Redis stopped and restarted; each ends with exactly one publish) and `publish-rules.test.ts`.
+- App `npm test` 38/38, typecheck OK, web export OK. Browser check of the post status box, grid markers and notifications screen with Playwright against the fake Meta server.
+
+### 11.5 Not done yet / open
+
+- **Real-account publishing** (SPECS §13 Phase 2 task 5): one photo, one carousel, one Reel on Stefan's account, each only with his explicit OK. Needs the API on HTTPS (tunnel as in `docs/POC_LOCAL.md`) and presigned storage URLs reachable by Meta (RustFS behind the tunnel, or R2).
+- Facts to confirm on the real account: `content_publishing_limit` shape, how quickly published media appear in `/media` (used to verify unclear results), whether `thumb_offset` / `cover_url` behave as documented, carousel limit (docs now say 20 children, the app keeps 10 per OQ-12).
+- Web Push on an installed iOS PWA must be tested on a real iPhone (SPECS §7).
+- Videos are not transcoded; Instagram's own checks decide (the error is shown).
+- Deleting a post on Instagram is not yet reflected on re-sync (Phase 2 leftover).

@@ -75,6 +75,19 @@ export class StorageService implements OnModuleInit {
     return getSignedUrl(this.signer, new GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn: 7200, signingDate });
   }
 
+  /**
+   * Read URL for Meta's servers to fetch a publish-ready file (SPECS §10: temporary access only to
+   * the assets being published). Signed for the public endpoint, valid for `ttlSec`.
+   */
+  externalFetchUrl(key: string, ttlSec: number): Promise<string> {
+    return getSignedUrl(this.signer, new GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn: ttlSec });
+  }
+
+  async getBytes(key: string): Promise<Uint8Array> {
+    const r = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    return r.Body ? await r.Body.transformToByteArray() : new Uint8Array();
+  }
+
   async head(key: string): Promise<{ size: number; contentType?: string } | null> {
     try {
       const h = await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));

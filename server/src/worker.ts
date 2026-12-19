@@ -10,26 +10,43 @@ import { loadConfig } from './config/env.js';
 import { ConnectionService } from './instagram/connection.service.js';
 import { ImportService, NotConnectedError } from './instagram/import.service.js';
 import { SyncQueue, type InstagramJob } from './instagram/sync-queue.service.js';
+import type { PublishJob } from './publishing/publish-queue.js';
+import { PublishSweeper } from './publishing/publish-sweeper.js';
+import { PublisherService } from './publishing/publisher.service.js';
 import { INSTAGRAM_QUEUE, PUBLISHING_QUEUE, REDIS } from './queue/redis.module.js';
 
 /**
- * Worker process: same codebase as the API (SPECS §10). Runs Instagram import and token
- * refresh jobs; the publishing processor arrives in Phase 4.
+ * Worker process: same codebase as the API (SPECS §10). Runs publishing (SPECS §12), Instagram
+ * import and token refresh jobs. Publishing state lives in PostgreSQL; queue jobs only wake the
+ * worker, and the sweep re-creates them after a Redis loss or a worker crash.
  */
 const config = loadConfig();
 const logger = new Logger('Worker');
+/** Redis outages produce an error per reconnect attempt; log each distinct message at most every 30 s. */
+const lastLogged = new Map<string, number>();
+const logError = (message: string) => {
+  const now = Date.now();
+  if ((lastLogged.get(message) ?? 0) > now - 30_000) return;
+  lastLogged.set(message, now);
+  logger.error(message);
+};
 const ctx = await NestFactory.createApplicationContext(AppModule.forRoot(config));
 ctx.enableShutdownHooks();
 const redis = ctx.get<Redis>(REDIS);
 
-const worker = new Worker(
+const publisher = ctx.get(PublisherService);
+const worker = new Worker<PublishJob>(
   PUBLISHING_QUEUE,
   async (job) => {
-    logger.warn(`Job ${job.id} ignored: publishing is not implemented yet (Phase 4)`);
+    if (job.data.type === 'post') await publisher.handlePostKick(job.data.postId);
+    else await publisher.run(job.data.attemptId);
   },
-  { connection: redis.duplicate(), concurrency: 1 },
+  // Attempts of different accounts run in parallel; one account is serialized by the claim.
+  { connection: redis.duplicate(), concurrency: 4 },
 );
-worker.on('error', (err) => logger.error(err.message));
+worker.on('error', (err) => logError(err.message));
+const sweeper = ctx.get(PublishSweeper);
+sweeper.start();
 
 // Instagram import and token refresh (Phase 2). Errors carry Meta's message only, never tokens.
 const importer = ctx.get(ImportService);
@@ -54,11 +71,12 @@ const instagramWorker = new Worker<InstagramJob>(
   },
   { connection: redis.duplicate(), concurrency: 2 },
 );
-instagramWorker.on('error', (err) => logger.error(err.message));
+instagramWorker.on('error', (err) => logError(err.message));
 instagramWorker.on('failed', (job, err) => logger.warn(`Instagram job ${job?.name} failed: ${err.message}`));
 await ctx.get(SyncQueue).scheduleTokenRefresh();
 
 const shutdown = async () => {
+  sweeper.stop();
   await worker.close();
   await instagramWorker.close();
   await ctx.close();

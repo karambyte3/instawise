@@ -260,6 +260,24 @@ Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as s
 | OQ-26 | §8 says "Instagram API with Instagram Login"; since late October 2026 Meta gives new apps only Unified login (Facebook Login for Business with a configuration ID) | **Decided:** sign in through Unified login; Graph API at graph.facebook.com with the Instagram account ID; permissions `instagram_basic`, `instagram_content_publish` from the login configuration |
 | OQ-25 | Server-side HEIC conversion: common image libraries ship without HEIC decoding | Convert in the browser where supported (Safari); verify a server converter in Phase 2 before relying on it |
 
+### 19.4 Phase 4 publishing defaults (implemented 19 Dec 2026, engineering defaults per §17)
+
+These fill gaps in §7 and §12 without changing product scope. Stefan can overturn any of them.
+
+| ID | Topic | Default implemented |
+|---|---|---|
+| PD-1 | Outbox (§12.2) | PostgreSQL is the queue of record: a worker sweep every few seconds picks due scheduled posts and unfinished attempts. Redis/BullMQ only wakes the worker early; losing Redis delays work, it never loses it |
+| PD-2 | Serialization (§12.6) | One active publish per Instagram account, claimed atomically in a transaction. Equal scheduled times: created first, then by ID |
+| PD-3 | Cancel (§7) | Allowed while scheduled or failed. Once the worker has claimed the post (state `publishing`) cancel is refused, because an external request may have started |
+| PD-4 | Publish now (§7) | After confirmation the scheduled time becomes "now" in the post's timezone, so grid order and calendar stay consistent |
+| PD-5 | Retry (§7) | Retry keeps the date; a date already in the past means "as soon as possible". Transient errors retry automatically up to 5 times with exponential backoff; quota errors wait for the quota window |
+| PD-6 | Ambiguous response (§12.5) | The time of the publish call is saved before it is sent. If the answer is lost, the worker checks the container status and the account's recent media before retrying. Still unknown after several checks: `needs manual resolution` with a notification, never a blind republish |
+| PD-7 | Reconciliation (§8) | A planned post published by the app replaces its imported duplicate. A post published outside the app is matched on import by caption, type/child count, a 36 h window and an image hash for posts without caption. Unclear matches ask the user; a post with a pending match is not auto-published until resolved |
+| PD-8 | Disconnect (§9) | Disconnect or Meta deauthorization turns scheduled posts into `failed` with an explanation; dates are kept and nothing resumes on reconnect until the user presses Retry |
+| PD-9 | Media | Publish-ready JPEG derivatives (feed crop applied, max 1440 px) are generated server-side and stored as derivatives; Meta gets a short-lived signed URL (6 h) |
+| PD-10 | Notifications (§7) | In-app history for success, failure, needs attention, overdue (10 min late), reconnect needed and match confirmation. Web Push only with VAPID keys configured and the user's consent; push payloads carry no captions or tokens |
+| PD-11 | Carousel limit | Meta docs read 19 Dec now say up to 20 children; the app keeps 10 (OQ-12) until verified on a real account |
+
 ### 19.3 Decision log additions
 
 | Date | Decision | Reason |
@@ -274,3 +292,4 @@ Added after the Phase 0 code audit. Sections 1–18 above are the v0.4 text as s
 | 2026-12-16 | Backend lives in the same repository under `server/` (OQ-24) | Stefan |
 | 2026-12-16 | Instagram sign-in uses Meta's Unified login instead of Instagram Login (OQ-26); §8 reads "Unified login" where it says "Instagram Login" | Stefan; the Meta app offers only Unified login and Instagram Login answered "Invalid platform app" |
 | 2026-12-16 | 3:4 feed crop, carousels over 10 items, location and photo grid crop are preview only until verified on a real account (OQ-11, 12, 13, 15) | Stefan; matches current Meta docs, avoids promising unpublishable results |
+| 2026-12-19 | Phase 4 publishing worker built with the engineering defaults PD-1..PD-11 (§19.4) | Spec §12 and §17: implementation defaults, open to Stefan's review |
