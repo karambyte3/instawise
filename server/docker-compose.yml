@@ -1,0 +1,84 @@
+# Local development stack (SPECS §10, §16). Services are published on localhost only.
+# Secrets come from .env (copy .env.example); never commit it.
+name: feedplanner
+
+x-db: &db
+  DATABASE_URL: postgresql://feedplanner:feedplanner@postgres:5432/feedplanner
+
+x-app-env: &app-env
+  <<: *db
+  REDIS_URL: redis://redis:6379
+  S3_ENDPOINT: http://storage:9000
+  # Browsers reach storage on localhost, so presigned URLs are signed for that host.
+  S3_PUBLIC_ENDPOINT: http://localhost:9000
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: feedplanner
+      POSTGRES_PASSWORD: feedplanner
+      POSTGRES_DB: feedplanner
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U feedplanner"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  # S3-compatible stand-in for Cloudflare R2 (private bucket, presigned URLs).
+  storage:
+    image: rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    environment:
+      RUSTFS_ACCESS_KEY: devaccesskey
+      RUSTFS_SECRET_KEY: devsecretkey123
+    ports: ["127.0.0.1:9000:9000"]
+    volumes: [objects:/data]
+
+  migrate:
+    # Build stage keeps the Prisma CLI (a dev dependency).
+    build: { context: ., target: build }
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment: *db
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      <<: *app-env
+      PORT: "3000"
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      storage: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      retries: 5
+
+  worker:
+    build: .
+    command: ["node", "dist/worker.js"]
+    env_file: .env
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:
+  objects:

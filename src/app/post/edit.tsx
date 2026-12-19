@@ -4,9 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,7 +27,15 @@ import {
   GRID_ASPECT,
   regionSize,
 } from '@/domain/crop';
-import { buildPost, deriveKind, draftFromPost, validateDraft, type InstagramLimits, type PostDraft } from '@/domain/draft';
+import {
+  buildPost,
+  deriveKind,
+  draftFromPost,
+  publishIssues,
+  validateDraft,
+  type InstagramLimits,
+  type PostDraft,
+} from '@/domain/draft';
 import { orderProfileGrid, variantAfterSave } from '@/domain/grid';
 import type { CropRect, FeedAspect, MediaAsset, Post } from '@/domain/types';
 import { newId } from '@/lib/id';
@@ -42,6 +48,7 @@ import {
   storageWarning,
 } from '@/media/mediaLibrary';
 import { imageSource, stillSource } from '@/media/resolveSource';
+import { confirmAction } from '@/components/common/dialogs';
 import { usePlannerStore } from '@/store/plannerStore';
 import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -62,18 +69,6 @@ function emptyDraft(): PostDraft {
     location: '',
     schedule: null,
   };
-}
-
-function confirm(title: string, message: string, action: string, onConfirm: () => void) {
-  if (Platform.OS === 'web') {
-    // Alert has no buttons on web; the web build is only a preview.
-    if (globalThis.confirm?.(`${title}\n\n${message}`) ?? true) onConfirm();
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: action, style: 'destructive', onPress: onConfirm },
-  ]);
 }
 
 /** Create / edit a planned post (SPECS §5). Nothing is written until Save. */
@@ -110,7 +105,10 @@ export default function EditPostScreen() {
     [storeAssets, sessionAssets],
   );
   const kind = deriveKind(draft.mediaIds, assets);
-  const errors = validateDraft(draft, assets, limits);
+  const errors = validateDraft(draft, assets, limits, Date.now());
+  const issues = publishIssues(draft, assets, limits);
+  // Errors already list blocking issues for dated posts; undated posts show them as notes.
+  const previewNotes = [...(draft.schedule ? [] : issues.blocking), ...issues.previewOnly];
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const selectedId = draft.mediaIds[Math.min(selected, draft.mediaIds.length - 1)];
   const selectedAsset = selectedId ? assets[selectedId] : undefined;
@@ -150,21 +148,22 @@ export default function EditPostScreen() {
     }
     const picked = await pickFromDevice({ multiple: true, selectionLimit: remaining });
     if (picked.length === 0) return;
-    setBusy('Importing media…');
     const newNotices: string[] = [];
     const imported: MediaAsset[] = [];
     try {
-      for (const p of picked) {
+      for (const [i, p] of picked.entries()) {
+        const label = picked.length > 1 ? `Uploading ${i + 1} of ${picked.length}` : 'Uploading';
+        setBusy(`${label}…`);
         const warning = p.type === 'video' ? storageWarning(p.fileSize) : null;
         if (warning) newNotices.push(warning);
-        const asset = await importPickedAsset(p);
+        const asset = await importPickedAsset(p, (f) => setBusy(`${label}… ${Math.round(f * 100)}%`));
         if (asset.kind === 'video' && asset.fileSizeBytes) {
           newNotices.push(`Video ${draft.mediaIds.length + imported.length + 1}: ${formatBytes(asset.fileSizeBytes)}`);
         }
         imported.push(asset);
       }
     } catch (e) {
-      newNotices.push(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
+      newNotices.push(`Upload failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }
@@ -225,7 +224,7 @@ export default function EditPostScreen() {
   const coverFromDevice = async () => {
     const [picked] = await pickFromDevice({ multiple: false, mediaTypes: ['images'] });
     if (!picked) return;
-    setBusy('Importing cover…');
+    setBusy('Uploading cover…');
     try {
       const cover = await importPickedAsset(picked);
       setSessionAssets((s) => [...s, cover]);
@@ -269,12 +268,12 @@ export default function EditPostScreen() {
       discardUnsavedAssets(sessionAssets);
       router.back();
     };
-    if (dirty) confirm('Discard changes?', 'Your changes to this post will be lost.', 'Discard', leave);
+    if (dirty) confirmAction('Discard changes?', 'Your changes to this post will be lost.', 'Discard', leave);
     else leave();
   };
 
   const remove = () =>
-    confirm('Remove from plan?', 'The post is hidden from the grid. Its media stays on the device.', 'Remove', async () => {
+    confirmAction('Remove from plan?', 'The post is hidden from the grid. Its media is kept.', 'Remove', async () => {
       if (!existing) return;
       await removeFromPlan(existing.id);
       discardUnsavedAssets(sessionAssets);
@@ -378,7 +377,12 @@ export default function EditPostScreen() {
             <Section title="Feed crop" hint={draft.mediaIds.length > 1 ? 'All slides use the first slide’s aspect ratio.' : undefined}>
               <View style={styles.chips}>
                 {limits.feedAspects.map((a) => (
-                  <Chip key={a} label={a} active={a === draft.feedAspect} onPress={() => setAspect(a)} />
+                  <Chip
+                    key={a}
+                    label={limits.publishableFeedAspects.includes(a) ? a : `${a} · preview`}
+                    active={a === draft.feedAspect}
+                    onPress={() => setAspect(a)}
+                  />
                 ))}
               </View>
               <CropEditor
@@ -431,7 +435,9 @@ export default function EditPostScreen() {
                 gridAdjustable
                   ? kind === 'reel'
                     ? 'Position of the cover in the profile grid.'
-                    : 'Position inside the feed crop. Default: centre.'
+                    : limits.photoGridCropPublishable
+                      ? 'Position inside the feed crop. Default: centre.'
+                      : 'Preview only: Instagram centres photo thumbnails when publishing. Default: centre.'
                   : 'Instagram centres photo thumbnails; position is locked.'
               }
             >
@@ -484,6 +490,11 @@ export default function EditPostScreen() {
           </Section>
           <ScheduleField value={draft.schedule} onChange={(schedule) => update({ schedule })} />
 
+          {previewNotes.map((n) => (
+            <AppText key={n} variant="footnote" color="textSubtle">
+              {n}
+            </AppText>
+          ))}
           {notices.map((n) => (
             <AppText key={n} variant="footnote" color="textSubtle">
               {n}

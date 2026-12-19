@@ -87,3 +87,40 @@ export function parseWallTime(text: string): WallTime | null {
   }
   return { year, month, day, hour, minute };
 }
+
+const sameWall = (a: WallTime, b: WallTime) =>
+  a.year === b.year && a.month === b.month && a.day === b.day && a.hour === b.hour && a.minute === b.minute;
+
+/**
+ * How a wall time maps to real instants in a timezone (SPECS §7: validate ambiguous and
+ * nonexistent daylight-saving times).
+ * - ok: exactly one instant.
+ * - nonexistent: the clocks jump over it (spring forward); `utc` is the instant the same
+ *   offset arithmetic gives, which falls after the gap.
+ * - ambiguous: it happens twice (fall back); `utc` is the earlier one, `later` the second.
+ */
+export type WallTimeCheck =
+  | { kind: 'ok'; utc: string }
+  | { kind: 'nonexistent'; utc: string }
+  | { kind: 'ambiguous'; utc: string; later: string };
+
+export function checkWallTime(wall: WallTime, timeZone: string): WallTimeCheck {
+  const target = wallToMs(wall);
+  const day = 24 * 3600 * 1000;
+  const offsets = new Set<number>();
+  for (const probe of [target - day, target, target + day]) {
+    offsets.add(wallToMs(utcToWallTime(probe, timeZone)) - probe);
+  }
+  const matches = [...offsets]
+    .map((offset) => target - offset)
+    .filter((utc) => sameWall(utcToWallTime(utc, timeZone), wall))
+    .sort((a, b) => a - b);
+  const unique = [...new Set(matches)];
+  if (unique.length === 0) return { kind: 'nonexistent', utc: wallTimeToUtc(wall, timeZone) };
+  if (unique.length === 1) return { kind: 'ok', utc: new Date(unique[0]!).toISOString() };
+  return {
+    kind: 'ambiguous',
+    utc: new Date(unique[0]!).toISOString(),
+    later: new Date(unique[unique.length - 1]!).toISOString(),
+  };
+}

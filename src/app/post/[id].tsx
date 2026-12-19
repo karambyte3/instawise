@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PostView } from '@/components/post/PostView';
+import { PostActionsSheet } from '@/components/profile/PostActionsSheet';
 import { usePlannerStore } from '@/store/plannerStore';
 import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -20,6 +22,7 @@ export default function PostScreen() {
   const post = usePlannerStore((s) => s.posts.find((p) => p.id === id));
   const assets = usePlannerStore((s) => s.assets);
   const profile = usePlannerStore((s) => s.profile);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -43,6 +46,12 @@ export default function PostScreen() {
             <View style={styles.side} />
           )}
         </View>
+        {post ? (
+          <Pressable accessibilityRole="button" onPress={() => setMenuOpen(true)} style={styles.more}>
+            <Ionicons name="ellipsis-horizontal" size={20} color={colors.icon} />
+            <AppText variant="bodyStrong">More options</AppText>
+          </Pressable>
+        ) : null}
         <ScrollView>
           {post ? (
             <PostView post={post} assets={assets} profile={profile} width={width} />
@@ -51,11 +60,13 @@ export default function PostScreen() {
           )}
         </ScrollView>
       </View>
+      <PostActionsSheet post={menuOpen && post ? post : null} onClose={() => setMenuOpen(false)} />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  more: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
   screen: { flex: 1, alignItems: 'center' },
   column: { flex: 1 },
   header: {

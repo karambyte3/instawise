@@ -25,6 +25,13 @@ function formatScheduled(post: Post) {
   }
 }
 
+/** Marker for a planned post: its date, or its publishing state (SPECS §7). */
+function plannedMarker(post: Post): { icon: keyof typeof MaterialCommunityIcons.glyphMap; label: string; failed?: boolean } {
+  if (post.status === 'publishing') return { icon: 'upload', label: 'Publishing' };
+  if (post.status === 'failed') return { icon: 'alert-circle-outline', label: 'Failed', failed: true };
+  return { icon: post.scheduledAt ? 'clock-outline' : 'calendar-blank', label: formatScheduled(post) };
+}
+
 const iconShadow = {
   textShadowColor: 'rgba(0,0,0,0.35)',
   textShadowRadius: 4,
@@ -52,10 +59,11 @@ interface PostGridProps {
   pinnedIds: string[];
   width: number;
   onPressPost?: (post: Post) => void;
+  onLongPressPost?: (post: Post) => void;
 }
 
 /** Three-column grid with 3:4 center-cropped thumbnails (SPECS §3). */
-export function PostGrid({ posts, assets, pinnedIds, width, onPressPost }: PostGridProps) {
+export function PostGrid({ posts, assets, pinnedIds, width, onPressPost, onLongPressPost }: PostGridProps) {
   const { colors } = useTheme();
   const cellWidth = (width - grid.gap * (grid.columns - 1)) / grid.columns;
   const cellHeight = cellWidth / grid.cellAspectRatio;
@@ -65,12 +73,16 @@ export function PostGrid({ posts, assets, pinnedIds, width, onPressPost }: PostG
     <View style={[styles.grid, { gap: grid.gap }]}>
       {posts.map((post) => {
         const asset = assets[thumbnailAssetId(post) ?? ''];
+        const marker = post.origin === 'planned' ? plannedMarker(post) : null;
         return (
           <Pressable
             key={post.id}
             onPress={onPressPost ? () => onPressPost(post) : undefined}
+            onLongPress={onLongPressPost ? () => onLongPressPost(post) : undefined}
+            delayLongPress={400}
             accessibilityRole="button"
-            accessibilityLabel={post.origin === 'planned' ? 'Planned post' : 'Post'}
+            accessibilityLabel={marker ? `Planned post, ${marker.label}` : 'Post'}
+            accessibilityHint={onLongPressPost ? 'Long press for more options' : undefined}
             style={{ width: cellWidth, height: cellHeight, backgroundColor: colors.gridPlaceholder }}
           >
             {asset ? (
@@ -84,15 +96,16 @@ export function PostGrid({ posts, assets, pinnedIds, width, onPressPost }: PostG
             <View style={styles.badge}>
               <TypeBadge post={post} pinned={pinned.has(post.id)} color={colors.onMedia} />
             </View>
-            {post.origin === 'planned' ? (
-              <View style={[styles.plannedTag, { backgroundColor: colors.overlayScrim }]}>
-                <MaterialCommunityIcons
-                  name={post.scheduledAt ? 'clock-outline' : 'calendar-blank'}
-                  size={10}
-                  color={colors.onMedia}
-                />
+            {marker ? (
+              <View
+                style={[
+                  styles.plannedTag,
+                  { backgroundColor: marker.failed ? colors.notification : colors.overlayScrim },
+                ]}
+              >
+                <MaterialCommunityIcons name={marker.icon} size={10} color={colors.onMedia} />
                 <AppText variant="caption1" style={{ color: colors.onMedia }}>
-                  {formatScheduled(post)}
+                  {marker.label}
                 </AppText>
               </View>
             ) : null}

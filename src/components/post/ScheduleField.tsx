@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 
 import {
+  checkWallTime,
   deviceTimeZone,
   formatWallTime,
   parseWallTime,
@@ -26,8 +27,17 @@ function defaultSchedule(): NonNullable<Schedule> {
 function localHint(schedule: NonNullable<Schedule>): string | null {
   const device = deviceTimeZone();
   if (device === schedule.timeZone) return null;
-  const local = utcToWallTime(wallTimeToUtc(schedule.wall, schedule.timeZone), device);
+  const local = utcToWallTime(checkWallTime(schedule.wall, schedule.timeZone).utc, device);
   return `${formatWallTime(local)} local time (${device})`;
+}
+
+/** Daylight-saving note for times the clocks skip or repeat (SPECS §7). */
+function dstHint(schedule: NonNullable<Schedule>): string | null {
+  const check = checkWallTime(schedule.wall, schedule.timeZone);
+  if (check.kind === 'ambiguous') {
+    return 'This time happens twice because the clocks go back. The post is published at the first one (summer time).';
+  }
+  return null;
 }
 
 /**
@@ -85,6 +95,11 @@ export function ScheduleField({ value, onChange }: { value: Schedule; onChange: 
           <AppText variant="footnote" color="textSubtle">
             Time zone: {value.timeZone}
           </AppText>
+          {dstHint(value) ? (
+            <AppText variant="footnote" color="textSubtle">
+              {dstHint(value)}
+            </AppText>
+          ) : null}
           {localHint(value) ? (
             <AppText variant="footnote" color="textSubtle">
               {localHint(value)}

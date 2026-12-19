@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildPost, deriveKind, draftFromPost, parseHashtags, validateDraft, type PostDraft } from './draft.ts';
+import { buildPost, deriveKind, draftFromPost, parseHashtags, publishIssues, validateDraft, type PostDraft } from './draft.ts';
 import type { MediaAsset } from './types';
 
 import limits from '../config/instagramLimits.json' with { type: 'json' };
@@ -68,4 +68,31 @@ test('build post: status from date, crops normalised, round trip', () => {
   const unscheduled = buildPost({ ...back, schedule: null }, assets, { profileId: 'pr', existing: scheduled, now });
   assert.equal(unscheduled.status, 'draft');
   assert.equal(unscheduled.createdAt, now);
+});
+
+const sofia = (month: number, day: number, hour: number, minute = 0) => ({
+  wall: { year: 2026, month, day, hour, minute },
+  timeZone: 'Europe/Sofia',
+});
+
+test('preview-only options: undated is fine, dated must be publishable (OQ-11, OQ-12)', () => {
+  const now = Date.parse('2026-12-16T10:00:00.000Z');
+  const threeFour = draft({ feedAspect: '3:4' });
+  assert.deepEqual(validateDraft(threeFour, assets, L, now), []);
+  assert.ok(validateDraft({ ...threeFour, schedule: sofia(12, 20, 19) }, assets, L, now).some((e) => e.includes('3:4')));
+
+  const eleven = draft({ mediaIds: Array.from({ length: 11 }, () => 'img') });
+  assert.deepEqual(validateDraft(eleven, assets, L, now), []);
+  assert.ok(validateDraft({ ...eleven, schedule: sofia(12, 20, 19) }, assets, L, now).some((e) => e.includes('10')));
+
+  const issues = publishIssues(draft({ location: 'Sofia', gridCrop: { x: 0, y: 0, w: 1, h: 1 } }), assets, L);
+  assert.deepEqual(issues.blocking, []);
+  assert.equal(issues.previewOnly.length, 2);
+});
+
+test('dates: past and nonexistent DST times are rejected', () => {
+  const now = Date.parse('2026-12-16T10:00:00.000Z');
+  assert.ok(validateDraft(draft({ schedule: sofia(12, 1, 19) }), assets, L, now).some((e) => e.includes('future')));
+  const gap = { wall: { year: 2027, month: 3, day: 28, hour: 3, minute: 30 }, timeZone: 'Europe/Sofia' };
+  assert.ok(validateDraft(draft({ schedule: gap }), assets, L, now).some((e) => e.includes('does not exist')));
 });

@@ -1,0 +1,337 @@
+// InstaWise data model v1 (SPECS v0.4 §10). PostgreSQL is the only authoritative store.
+// Table names are brand-neutral (SPECS §18). Every user-owned row carries ownerId for
+// server-side ownership checks (SPECS §15).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserState {
+  active
+  deletion_requested
+  deleted
+}
+
+enum ConnectionState {
+  connected
+  needs_reconnect
+  disconnected
+}
+
+enum PostOrigin {
+  planned
+  imported
+}
+
+/// draft = no date (SPECS §4, OQ-19); archive/pin are GridVariant overrides, not statuses.
+enum PostStatus {
+  draft
+  scheduled
+  publishing
+  published
+  failed
+  removed
+}
+
+enum PostKind {
+  photo
+  carousel
+  reel
+}
+
+enum MatchState {
+  none
+  pending
+  confirmed
+}
+
+enum MediaKind {
+  image
+  video
+}
+
+enum MediaRole {
+  source
+  derivative
+  imported_cache
+}
+
+enum UploadState {
+  pending
+  uploaded
+  verified
+  failed
+}
+
+enum PublishAttemptState {
+  queued
+  creating_container
+  processing
+  publishing
+  succeeded
+  failed
+  needs_manual_resolution
+}
+
+enum OutboxState {
+  pending
+  dispatched
+  failed
+}
+
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  state         UserState @default(active)
+  /// Dev fixture users only (SPECS OQ-21); never set by real login.
+  devFixtureKey String?   @unique
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  sessions          Session[]
+  connections       InstagramConnection[]
+  profiles          Profile[]
+  mediaAssets       MediaAsset[]
+  posts             Post[]
+  notifications     Notification[]
+  pushSubscriptions PushSubscription[]
+
+  @@map("users")
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  /// SHA-256 of the session token; the token itself only lives in the HttpOnly cookie.
+  tokenHash  String    @unique
+  csrfToken  String
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model InstagramConnection {
+  id              String          @id @default(uuid()) @db.Uuid
+  userId          String          @db.Uuid
+  remoteAccountId String          @unique
+  /// AES-256-GCM ciphertext "<keyId>:<iv>:<tag>:<data>"; key lives outside the database.
+  encryptedToken  String
+  tokenExpiresAt  DateTime?
+  /// When the current token was issued.
+  tokenIssuedAt   DateTime?
+  /// App-scoped Meta user ID of the login (matches the deauthorize callback).
+  metaUserId      String?
+  scopes          String[]
+  state           ConnectionState @default(connected)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([metaUserId])
+  @@map("instagram_connections")
+}
+
+model Profile {
+  id              String    @id @default(uuid()) @db.Uuid
+  ownerId         String    @db.Uuid
+  remoteAccountId String?
+  /// Profile metadata as shown in the app (username, name, biography, links, counts...).
+  metadata        Json
+  /// Per-field source: "api" | "manual" (SPECS §3).
+  fieldSources    Json      @default("{}")
+  syncState       String    @default("never")
+  lastSyncedAt    DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  owner       User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  posts       Post[]
+  highlights  Highlight[]
+  gridVariant GridVariant?
+
+  @@unique([ownerId, remoteAccountId])
+  @@index([ownerId])
+  @@map("profiles")
+}
+
+model MediaAsset {
+  id          String      @id @default(uuid()) @db.Uuid
+  ownerId     String      @db.Uuid
+  kind        MediaKind
+  role        MediaRole   @default(source)
+  /// For derivatives: what they are ("poster" for a video's still frame).
+  purpose     String?
+  /// Derivatives point to their source asset.
+  sourceId    String?     @db.Uuid
+  objectKey   String      @unique
+  mimeType    String
+  width       Int
+  height      Int
+  durationSec Float?
+  sizeBytes   BigInt?
+  checksum    String?
+  uploadState UploadState @default(pending)
+  remoteUrl   String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  owner       User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  source      MediaAsset?  @relation("Derivatives", fields: [sourceId], references: [id], onDelete: Cascade)
+  derivatives MediaAsset[] @relation("Derivatives")
+
+  @@index([ownerId])
+  @@map("media_assets")
+}
+
+model Post {
+  id             String     @id @default(uuid()) @db.Uuid
+  ownerId        String     @db.Uuid
+  profileId      String     @db.Uuid
+  origin         PostOrigin
+  status         PostStatus @default(draft)
+  kind           PostKind
+  /// Ordered MediaAsset IDs.
+  mediaIds       String[]   @db.Uuid
+  coverAssetId   String?    @db.Uuid
+  coverFrameMs   Int?
+  caption        String?
+  hashtags       String[]
+  location       String?
+  /// UTC instant + IANA timezone of creation (SPECS §7).
+  scheduledAt    DateTime?
+  timezone       String?
+  publishedAt    DateTime?
+  remoteId       String?
+  isSharedToFeed Boolean?
+  feedCrop       Json?
+  gridCrop       Json?
+  matchState     MatchState @default(none)
+  /// Optimistic concurrency: every update must send the revision it read (SPECS §10).
+  revision       Int        @default(1)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  owner           User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  profile         Profile          @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  publishAttempts PublishAttempt[]
+
+  @@unique([profileId, remoteId])
+  @@index([ownerId, status])
+  @@index([status, scheduledAt])
+  @@map("posts")
+}
+
+model GridVariant {
+  id                    String   @id @default(uuid()) @db.Uuid
+  ownerId               String   @db.Uuid
+  profileId             String   @unique @db.Uuid
+  pinnedPostIds         String[] @db.Uuid
+  archivedPostIds       String[] @db.Uuid
+  unscheduledOrder      String[] @db.Uuid
+  /// Imported order corrected once by hand; null = derived from timestamps (SPECS §4).
+  originalImportedOrder String[] @db.Uuid
+  hasCorrectedOrder     Boolean  @default(false)
+  /// Simulated placement of imported posts (SPECS §4, OQ-4); null = none.
+  simulatedOrder        Json?
+  revision              Int      @default(1)
+  updatedAt             DateTime @updatedAt
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@map("grid_variants")
+}
+
+model Highlight {
+  id           String  @id @default(uuid()) @db.Uuid
+  ownerId      String  @db.Uuid
+  profileId    String  @db.Uuid
+  title        String
+  coverAssetId String? @db.Uuid
+  sortOrder    Int
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@map("highlights")
+}
+
+model PublishAttempt {
+  id             String              @id @default(uuid()) @db.Uuid
+  postId         String              @db.Uuid
+  postRevision   Int
+  idempotencyKey String              @unique
+  state          PublishAttemptState @default(queued)
+  containerIds   String[]
+  remoteMediaId  String?
+  attemptCount   Int                 @default(0)
+  nextRetryAt    DateTime?
+  lastError      String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  completedAt    DateTime?
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
+  @@map("publish_attempts")
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  ownerId   String    @db.Uuid
+  event     String
+  postId    String?   @db.Uuid
+  payload   Json      @default("{}")
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+  @@map("notifications")
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  ownerId   String   @db.Uuid
+  endpoint  String   @unique
+  keys      Json
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@map("push_subscriptions")
+}
+
+/// Durable record of work for the queue (SPECS §12): Redis is not the only record.
+model OutboxEvent {
+  id           String      @id @default(uuid()) @db.Uuid
+  topic        String
+  payload      Json
+  state        OutboxState @default(pending)
+  availableAt  DateTime    @default(now())
+  attempts     Int         @default(0)
+  createdAt    DateTime    @default(now())
+  dispatchedAt DateTime?
+
+  @@index([state, availableAt])
+  @@map("outbox_events")
+}

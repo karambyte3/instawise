@@ -45,3 +45,4 @@ example
 # Instagram Sans font files stay local only (licence, public repo). See assets/fonts/README.md
 assets/fonts/*.ttf
 assets/fonts/*.otf
+e2e/out/

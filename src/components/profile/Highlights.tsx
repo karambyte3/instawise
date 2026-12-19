@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { Highlight, MediaAsset } from '@/domain/types';
 import { imageSource, stillSource } from '@/media/resolveSource';
@@ -14,9 +14,12 @@ const INNER = 58;
 export function Highlights({
   highlights,
   assets,
+  onEdit,
 }: {
   highlights: Highlight[];
   assets: Record<string, MediaAsset>;
+  /** Opens the Highlights editor (virtual only, SPECS §6). */
+  onEdit?: () => void;
 }) {
   const { colors } = useTheme();
   const sorted = [...highlights].sort((a, b) => a.order - b.order);
@@ -25,7 +28,7 @@ export function Highlights({
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
       {sorted.map((h) => (
-        <View key={h.id} style={styles.item}>
+        <Pressable key={h.id} style={styles.item} onPress={onEdit} accessibilityRole="button" accessibilityLabel={`Highlight ${h.title}`}>
           <View style={[styles.ring, ring]}>
             <Image
               source={imageSource(stillSource(h.coverAssetId ? assets[h.coverAssetId] : undefined))}
@@ -36,16 +39,16 @@ export function Highlights({
           <AppText variant="callout" numberOfLines={1} style={styles.title}>
             {h.title}
           </AppText>
-        </View>
+        </Pressable>
       ))}
-      <View style={styles.item}>
+      <Pressable style={styles.item} onPress={onEdit} accessibilityRole="button" accessibilityLabel="New highlight">
         <View style={[styles.ring, ring, styles.newRing]}>
           <Ionicons name="add" size={30} color={colors.icon} />
         </View>
         <AppText variant="callout" style={styles.title}>
           New
         </AppText>
-      </View>
+      </Pressable>
     </ScrollView>
   );
 }

@@ -1,5 +1,5 @@
 import { FEED_ASPECT_RATIOS, ensureCrop } from './crop.ts';
-import { utcToWallTime, wallTimeToUtc, type WallTime } from './time.ts';
+import { checkWallTime, utcToWallTime, type WallTime } from './time.ts';
 import type { CropRect, FeedAspect, MediaAsset, Post, PostKind } from './types';
 
 /** Instagram limits the app enforces (src/config/instagramLimits.json, SPECS §5 / OQ-10). */
@@ -13,6 +13,11 @@ export interface InstagramLimits {
   imageMimeTypes: string[];
   videoMimeTypes: string[];
   feedAspects: FeedAspect[];
+  /** Publishing limits (OQ-11, OQ-12, OQ-13, OQ-15); anything beyond them is preview only. */
+  carouselPublishMaxItems: number;
+  publishableFeedAspects: FeedAspect[];
+  photoGridCropPublishable: boolean;
+  locationPublishable: boolean;
 }
 
 /** Editable state of the create/edit post screen (SPECS §5). */
@@ -59,9 +64,27 @@ export function formatHashtags(tags: string[] | undefined): string {
   return (tags ?? []).map((t) => `#${t}`).join(' ');
 }
 
-/** Problems that would make Instagram reject the post. Empty = valid. */
-export function validateDraft(draft: PostDraft, assets: AssetLookup, limits: InstagramLimits): string[] {
+/**
+ * Problems that stop the post from being saved. Empty = valid. A date means the post will be
+ * published automatically (OQ-20), so a dated post must also be publishable (see publishIssues).
+ * Pass `now` to reject dates in the past.
+ */
+export function validateDraft(
+  draft: PostDraft,
+  assets: AssetLookup,
+  limits: InstagramLimits,
+  now?: number,
+): string[] {
   const errors: string[] = [];
+  if (draft.schedule) {
+    const check = checkWallTime(draft.schedule.wall, draft.schedule.timeZone);
+    if (check.kind === 'nonexistent') {
+      errors.push(`This time does not exist in ${draft.schedule.timeZone} because the clocks go forward. Choose another time.`);
+    } else if (now !== undefined && Date.parse(check.utc) <= now) {
+      errors.push('Choose a time in the future.');
+    }
+    errors.push(...publishIssues(draft, assets, limits).blocking);
+  }
   const kind = deriveKind(draft.mediaIds, assets);
   if (!kind) errors.push('Add at least one photo or video.');
   if (draft.mediaIds.some((id) => !assets[id])) errors.push('Some media files are missing.');
@@ -101,6 +124,38 @@ export function validateDraft(draft: PostDraft, assets: AssetLookup, limits: Ins
   return [...new Set(errors)];
 }
 
+/**
+ * What the published result can and cannot reproduce (OQ-11, OQ-12, OQ-13, OQ-15).
+ * - blocking: Instagram would reject the post; it can be planned without a date only.
+ * - previewOnly: shown in the plan but not sent to Instagram (published as noted).
+ */
+export function publishIssues(
+  draft: PostDraft,
+  assets: AssetLookup,
+  limits: InstagramLimits,
+): { blocking: string[]; previewOnly: string[] } {
+  const blocking: string[] = [];
+  const previewOnly: string[] = [];
+  const kind = deriveKind(draft.mediaIds, assets);
+  if (kind !== 'reel' && !limits.publishableFeedAspects.includes(draft.feedAspect)) {
+    blocking.push(
+      `Instagram does not accept ${draft.feedAspect} posts from apps. Use ${limits.publishableFeedAspects.join(', ')} to schedule it, or keep it without a date as a preview.`,
+    );
+  }
+  if (kind === 'carousel' && draft.mediaIds.length > limits.carouselPublishMaxItems) {
+    blocking.push(
+      `Apps can publish carousels of up to ${limits.carouselPublishMaxItems} items. Remove some to schedule it, or keep it without a date as a preview.`,
+    );
+  }
+  if (draft.location.trim() && !limits.locationPublishable) {
+    previewOnly.push('Location is preview only: it is not sent to Instagram yet.');
+  }
+  if (kind !== 'reel' && draft.gridCrop && !limits.photoGridCropPublishable) {
+    previewOnly.push('The grid thumbnail position is preview only: Instagram uses the centre.');
+  }
+  return { blocking, previewOnly };
+}
+
 /** Builds the post that is stored. Crops are normalised so they are always valid. */
 export function buildPost(
   draft: PostDraft,
@@ -114,15 +169,14 @@ export function buildPost(
     const a = assets[id];
     if (a) rects[id] = ensureCrop(draft.feedRects[id], a, aspect);
   }
-  const scheduledAt = draft.schedule ? wallTimeToUtc(draft.schedule.wall, draft.schedule.timeZone) : undefined;
+  const scheduledAt = draft.schedule ? checkWallTime(draft.schedule.wall, draft.schedule.timeZone).utc : undefined;
   const hashtags = parseHashtags(draft.hashtagsText);
   const existing = base.existing;
-  const status =
-    existing && (existing.status === 'published' || existing.status === 'published_pending_match')
-      ? existing.status
-      : scheduledAt
-        ? 'scheduled'
-        : 'draft';
+  const status = existing && (existing.status === 'published' || existing.status === 'publishing')
+    ? existing.status
+    : scheduledAt
+      ? 'scheduled'
+      : 'draft';
 
   return {
     id: draft.id,
@@ -139,6 +193,7 @@ export function buildPost(
     scheduledAt,
     timezone: draft.schedule?.timeZone,
     remoteId: existing?.remoteId,
+    revision: existing?.revision,
     feedCrop: kind === 'reel' ? undefined : { aspect: draft.feedAspect, rects },
     gridCrop: draft.gridCrop,
     createdAt: existing?.createdAt ?? base.now,

@@ -7,9 +7,10 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web",
+    "web": "node scripts/pwa-manifest.mjs && expo start --web",
+    "build:web": "node scripts/pwa-manifest.mjs && expo export --platform web",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types src/domain/*.test.ts src/db/*.test.ts",
+    "test": "node --test --experimental-strip-types src/domain/*.test.ts scripts/*.test.mjs",
     "lint": "expo lint"
   },
   "dependencies": {
@@ -25,7 +26,6 @@
     "expo-linking": "~58.0.17",
     "expo-router": "~58.0.34",
     "expo-splash-screen": "~58.0.15",
-    "expo-sqlite": "~58.0.18",
     "expo-status-bar": "~58.0.5",
     "expo-system-ui": "~58.0.7",
     "expo-video": "~58.0.14",
