@@ -10,6 +10,7 @@ import type { INestApplication } from '@nestjs/common';
 
 import { createApp } from '../app.factory.js';
 import { loadConfig } from '../config/env.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 
 const env = {
   NODE_ENV: 'test',
@@ -161,6 +162,37 @@ describe('API with dev login enabled', () => {
     assert.equal((await call('/auth/logout', { as: carol, method: 'POST' })).status, 204);
     assert.equal((await call('/me', { as: carol })).status, 401);
     assert.equal((await call('/me', { as: again })).status, 200);
+  });
+});
+
+describe('Session expiry', () => {
+  test('an active session sends the cookie again with the extended expiry', async () => {
+    const { app, url } = await start({ DEV_LOGIN_ENABLED: 'true' });
+    try {
+      const res = await fetch(`${url}/auth/dev-login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ fixture: `dave-${randomBytes(4).toString('hex')}` }),
+      });
+      const cookie = (res.headers.get('set-cookie') ?? '').split(';')[0];
+      const fresh = await fetch(`${url}/me`, { headers: { cookie } });
+      assert.equal(fresh.status, 200);
+      assert.equal(fresh.headers.get('set-cookie'), null, 'no renewal within the touch interval');
+
+      const { userId } = (await (await fetch(`${url}/auth/session`, { headers: { cookie } })).json()) as { userId: string };
+      const longAgo = new Date(Date.now() - 24 * 3600_000);
+      await app.get(PrismaService).session.updateMany({ where: { userId }, data: { lastSeenAt: longAgo, expiresAt: new Date(Date.now() + 3600_000) } });
+
+      const renewed = await fetch(`${url}/me`, { headers: { cookie } });
+      assert.equal(renewed.status, 200);
+      const setCookie = renewed.headers.get('set-cookie') ?? '';
+      assert.equal(setCookie.split(';')[0], cookie, 'same session token');
+      assert.match(setCookie, /HttpOnly/i);
+      const expires = new Date(/Expires=([^;]+)/i.exec(setCookie)![1]).getTime();
+      assert.ok(expires > Date.now() + 2100 * 3600_000, 'expiry extended to the full 90 days');
+    } finally {
+      await app.close();
+    }
   });
 });
 

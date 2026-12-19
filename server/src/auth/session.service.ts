@@ -13,6 +13,8 @@ export interface ActiveSession {
   sessionId: string;
   userId: string;
   csrfToken: string;
+  /** Set when this request extended the session: the cookie must be sent again with this expiry. */
+  renewedUntil?: Date;
 }
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -43,13 +45,13 @@ export class SessionService {
     });
     const now = Date.now();
     if (!session || session.revokedAt || session.expiresAt.getTime() <= now || session.user.state !== 'active') return null;
+    const active: ActiveSession = { sessionId: session.id, userId: session.userId, csrfToken: session.csrfToken };
     if (now - session.lastSeenAt.getTime() > TOUCH_INTERVAL_MS) {
-      await this.prisma.session.update({
-        where: { id: session.id },
-        data: { lastSeenAt: new Date(now), expiresAt: new Date(now + this.config.sessionTtlHours * 3600_000) },
-      });
+      const expiresAt = new Date(now + this.config.sessionTtlHours * 3600_000);
+      await this.prisma.session.update({ where: { id: session.id }, data: { lastSeenAt: new Date(now), expiresAt } });
+      active.renewedUntil = expiresAt;
     }
-    return { sessionId: session.id, userId: session.userId, csrfToken: session.csrfToken };
+    return active;
   }
 
   async revoke(sessionId: string): Promise<void> {
