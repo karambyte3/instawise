@@ -59,6 +59,12 @@ JPEG only, aspect 4:5–1.91:1 (3:4 not accepted), carousels ≤ 10 items and no
 - `POST /{ig-user-id}/media_publish` with `creation_id` returns the media `id`. If no ID comes back, the docs say to check the container status; the worker does exactly that before any retry.
 - `GET /{ig-user-id}/content_publishing_limit?fields=quota_usage,config` → `{ data: [{ quota_usage, config: { quota_total, quota_duration } }] }`. The page still names both 50 and 100 posts per 24 h; the worker reads the value at runtime.
 
+## Login screen (checked 19 Dec 2026)
+
+- Meta's App Dashboard for this app says "API setup with Instagram login is not available for newer apps"; only Unified login and Facebook login are offered. A pure `instagram.com/oauth/authorize` login is therefore not possible for this app.
+- Unified login is hosted by Meta (facebook.com / business.facebook.com) but lets the user sign in with Instagram. Meta's docs ("Business onboarding", "Get started", Unified login, Oct 2026): without `prompt=login`, a browser already signed in to Facebook continues as that Facebook account; with `prompt=login` the dialog always shows "Continue with Instagram" and "Continue with Facebook". Instagram login opens in the browser and needs the Instagram password. Both configurations in the app carry the "Instagram Login Compatible" label.
+- The app now sends `prompt=login`. After signing in, Meta still shows its own steps (business portfolio, Instagram account, permissions); these cannot be skipped.
+
 ## Real-account results [Verified, 16 Dec 2026, Stefan's account via the local PoC]
 
 - Unified login with `config_id` works: Facebook dialog → callback → session; the import ran right after login.

@@ -174,7 +174,9 @@ export class InstagramApi {
    * Login dialog URL (step 1). `config_id` selects the App Dashboard configuration (token type,
    * assets, permissions); `response_type=code` with `override_default_response_type` makes the
    * dialog return a code for the server even for system-user token configurations.
-   * `state` protects the callback against CSRF.
+   * `prompt=login` makes Meta always offer both "Continue with Instagram" and "Continue with
+   * Facebook"; without it a browser already signed in to Facebook continues as that Facebook
+   * account and the Instagram option is hidden. `state` protects the callback against CSRF.
    */
   authorizeUrl(state: string): string {
     const url = new URL(`/${this.config.instagram.graphVersion}/dialog/oauth`, this.config.instagram.oauthBase);
@@ -183,6 +185,7 @@ export class InstagramApi {
     url.searchParams.set('config_id', this.app.configId);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('override_default_response_type', 'true');
+    url.searchParams.set('prompt', 'login');
     url.searchParams.set('state', state);
     return url.toString();
   }
