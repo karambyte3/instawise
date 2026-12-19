@@ -52,6 +52,13 @@ Import rules (`import.service.ts`): VIDEO (or `REELS`) → Reel, cover = `thumbn
 
 JPEG only, aspect 4:5–1.91:1 (3:4 not accepted), carousels ≤ 10 items and no Reels inside, Reels 3 s–15 min MP4/MOV ≤ 300 MB, `location_id` is a Facebook Page ID, no photo grid-crop parameter, publishing limit read from `content_publishing_limit`, video published from a public `video_url`; with Facebook Login, resumable upload may also be available (check in Phase 4). Details in `docs/SPECS.md` §19.
 
+### Publishing calls used by the worker [Docs, 19 Dec 2026; not yet run on a real account]
+
+- `POST /{ig-user-id}/media`: `image_url` (JPEG) or `video_url` + `media_type=REELS` (`cover_url`, `thumb_offset`, `share_to_feed`, `caption`); carousel items with `is_carousel_item=true` and no caption; carousel parent `media_type=CAROUSEL`, `children` (comma-separated), `caption`. The docs now say "up to 20" children; the app keeps 10 (OQ-12) until checked.
+- `GET /{container-id}?fields=status_code,status`: `IN_PROGRESS`, `FINISHED`, `PUBLISHED`, `ERROR` (subcode in `status`), `EXPIRED` (not published within 24 h). Meta suggests polling about once a minute for up to 5 minutes.
+- `POST /{ig-user-id}/media_publish` with `creation_id` returns the media `id`. If no ID comes back, the docs say to check the container status; the worker does exactly that before any retry.
+- `GET /{ig-user-id}/content_publishing_limit?fields=quota_usage,config` → `{ data: [{ quota_usage, config: { quota_total, quota_duration } }] }`. The page still names both 50 and 100 posts per 24 h; the worker reads the value at runtime.
+
 ## Real-account results [Verified, 16 Dec 2026, Stefan's account via the local PoC]
 
 - Unified login with `config_id` works: Facebook dialog → callback → session; the import ran right after login.

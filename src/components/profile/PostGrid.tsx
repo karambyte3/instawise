@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { CroppedImage } from '@/components/media/CroppedImage';
 import { gridThumbnailRect } from '@/domain/crop';
-import { thumbnailAssetId } from '@/domain/grid';
+import { isOnInstagram, thumbnailAssetId } from '@/domain/grid';
 import type { MediaAsset, Post } from '@/domain/types';
 import { stillSource } from '@/media/resolveSource';
 import { AppText } from '@/theme/AppText';
@@ -27,6 +27,7 @@ function formatScheduled(post: Post) {
 
 /** Marker for a planned post: its date, or its publishing state (SPECS §7). */
 function plannedMarker(post: Post): { icon: keyof typeof MaterialCommunityIcons.glyphMap; label: string; failed?: boolean } {
+  if (post.matchState === 'pending') return { icon: 'help-circle-outline', label: 'Confirm match', failed: true };
   if (post.status === 'publishing') return { icon: 'upload', label: 'Publishing' };
   if (post.status === 'failed') return { icon: 'alert-circle-outline', label: 'Failed', failed: true };
   return { icon: post.scheduledAt ? 'clock-outline' : 'calendar-blank', label: formatScheduled(post) };
@@ -73,7 +74,7 @@ export function PostGrid({ posts, assets, pinnedIds, width, onPressPost, onLongP
     <View style={[styles.grid, { gap: grid.gap }]}>
       {posts.map((post) => {
         const asset = assets[thumbnailAssetId(post) ?? ''];
-        const marker = post.origin === 'planned' ? plannedMarker(post) : null;
+        const marker = post.origin === 'planned' && !isOnInstagram(post) ? plannedMarker(post) : null;
         return (
           <Pressable
             key={post.id}

@@ -3,7 +3,8 @@ import { router } from 'expo-router';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 
 import { confirmAction, notify } from '@/components/common/dialogs';
-import { MAX_PINNED, setArchived, togglePin } from '@/domain/grid';
+import { confirmPublishNow } from '@/components/post/PublishStatus';
+import { isOnInstagram, MAX_PINNED, setArchived, togglePin } from '@/domain/grid';
 import type { Post } from '@/domain/types';
 import { usePlannerStore } from '@/store/plannerStore';
 import { AppText } from '@/theme/AppText';
@@ -33,10 +34,13 @@ export function PostActionsSheet({ post, onClose }: { post: Post | null; onClose
   const removeFromPlan = usePlannerStore((s) => s.removeFromPlan);
   const cancelSchedule = usePlannerStore((s) => s.cancelSchedule);
   const markPublished = usePlannerStore((s) => s.markPublished);
+  const publishNow = usePlannerStore((s) => s.publishNow);
+  const retryPublish = usePlannerStore((s) => s.retryPublish);
+  const connection = usePlannerStore((s) => s.connection);
   if (!post) return null;
 
   const pinned = variant.pinnedPostIds.includes(post.id);
-  const planned = post.origin === 'planned';
+  const planned = post.origin === 'planned' && !isOnInstagram(post) && post.status !== 'published';
   const locked = post.status === 'publishing';
 
   const actions: Action[] = [
@@ -69,6 +73,13 @@ export function PostActionsSheet({ post, onClose }: { post: Post | null; onClose
       icon: 'pencil-outline',
       run: () => router.push({ pathname: '/post/edit', params: { id: post.id } }),
     });
+    const canPublish = connection === 'connected' && post.matchState !== 'pending';
+    if (canPublish && (post.status === 'draft' || post.status === 'scheduled')) {
+      actions.push({ key: 'now', label: 'Publish now', icon: 'send-outline', run: () => confirmPublishNow(post.id, publishNow) });
+    }
+    if (canPublish && post.status === 'failed') {
+      actions.push({ key: 'retry', label: 'Retry publishing', icon: 'refresh', run: () => retryPublish(post.id).catch(failed) });
+    }
     if (post.status === 'scheduled' || post.status === 'failed') {
       actions.push({
         key: 'cancel',

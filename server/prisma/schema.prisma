@@ -221,6 +221,14 @@ model Post {
   feedCrop       Json?
   gridCrop       Json?
   matchState     MatchState @default(none)
+  /// Imported post that may be this planned post published outside the app (matchState = pending).
+  matchCandidateId String?  @db.Uuid
+  /// Imported posts the user said are not this post; never suggested again.
+  rejectedMatchIds String[] @db.Uuid
+  /// Last publishing problem shown to the user (status failed); cleared on success or reschedule.
+  publishError     String?
+  /// When the user was told that this post is overdue (alert once per schedule).
+  overdueNotifiedAt DateTime?
   /// Optimistic concurrency: every update must send the revision it read (SPECS §10).
   revision       Int        @default(1)
   createdAt      DateTime   @default(now())
@@ -271,17 +279,35 @@ model Highlight {
   @@map("highlights")
 }
 
+/// One run of the publishing pipeline for one post revision (SPECS §12). Every external step is
+/// persisted before and after it happens, so a restarted worker continues instead of repeating it.
 model PublishAttempt {
-  id             String              @id @default(uuid()) @db.Uuid
-  postId         String              @db.Uuid
-  postRevision   Int
-  idempotencyKey String              @unique
-  state          PublishAttemptState @default(queued)
-  containerIds   String[]
-  remoteMediaId  String?
-  attemptCount   Int                 @default(0)
-  nextRetryAt    DateTime?
-  lastError      String?
+  id                 String              @id @default(uuid()) @db.Uuid
+  ownerId            String              @db.Uuid
+  postId             String              @db.Uuid
+  postRevision       Int
+  /// "<postId>:<revision>": one attempt per claimed revision.
+  idempotencyKey     String              @unique
+  state              PublishAttemptState @default(queued)
+  /// Carousel child container IDs, in slide order.
+  containerIds       String[]
+  /// The container passed to media_publish (single media or carousel parent).
+  parentContainerId  String?
+  /// Set just before media_publish is called: from here on the outcome must be verified, never repeated blindly.
+  publishRequestedAt DateTime?
+  remoteMediaId      String?
+  /// Transient failures so far (bounded by PUBLISH_MAX_ATTEMPTS).
+  attemptCount       Int                 @default(0)
+  /// Status checks since the current wait started (container processing or outcome check).
+  pollCount          Int                 @default(0)
+  /// When the current wait for Meta started (bounded by PUBLISH_POLL_MAX_MS).
+  waitStartedAt      DateTime?
+  nextRetryAt        DateTime?
+  /// A worker owns the attempt until then; an expired lease means the worker died and the sweep resumes it.
+  leaseUntil         DateTime?
+  /// transient | permanent | auth | quota | ambiguous
+  errorKind          String?
+  lastError          String?
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
   completedAt    DateTime?
@@ -289,6 +315,7 @@ model PublishAttempt {
   post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
 
   @@index([postId])
+  @@index([state, leaseUntil])
   @@map("publish_attempts")
 }
 

@@ -6,6 +6,30 @@ function isVisiblePlanned(p: Post) {
   return p.origin === 'planned' && p.status !== 'removed' && p.status !== 'published';
 }
 
+/**
+ * Posts that exist on Instagram: imported ones, and planned posts the app published (or that were
+ * matched to a real post), which carry the remote ID and replace the imported duplicate (SPECS §8).
+ * They are placed and treated like imported posts.
+ */
+export function isOnInstagram(p: Post): boolean {
+  return p.origin === 'imported' || (p.origin === 'planned' && p.status === 'published' && !!p.remoteId);
+}
+
+/** Timestamp used to place a post that is on Instagram. */
+const instagramTime = (p: Post) => p.publishedAt ?? p.scheduledAt;
+
+/**
+ * Scheduled posts, newest date first. Equal dates follow the server's publishing order (SPECS §12
+ * tie-breaking: created first, then lower ID, publishes first and so appears lower in the grid).
+ */
+function scheduledNewestFirst(a: Post, b: Post) {
+  return (
+    byTimeDesc(a.scheduledAt, b.scheduledAt) ||
+    byTimeDesc(a.createdAt, b.createdAt) ||
+    (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+  );
+}
+
 function byTimeDesc(a?: string, b?: string) {
   return (b ? Date.parse(b) : 0) - (a ? Date.parse(a) : 0);
 }
@@ -23,7 +47,7 @@ function inManualOrder(posts: Post[], order: string[]) {
  * first); otherwise newest first by publish time.
  */
 function importedInOriginalOrder(imported: Post[], corrected: string[] | null): Post[] {
-  const byDate = [...imported].sort((a, b) => byTimeDesc(a.publishedAt, b.publishedAt));
+  const byDate = [...imported].sort((a, b) => byTimeDesc(instagramTime(a), instagramTime(b)));
   if (!corrected) return byDate;
   const listed = new Set(corrected);
   return [...byDate.filter((p) => !listed.has(p.id)), ...inManualOrder(byDate.filter((p) => listed.has(p.id)), corrected)];
@@ -32,7 +56,7 @@ function importedInOriginalOrder(imported: Post[], corrected: string[] | null): 
 /** Imported posts shown in the grid, in their current original order (for the correction screen). */
 export function importedGridOrder(posts: Post[], variant: GridVariant): Post[] {
   const archived = new Set(variant.archivedPostIds);
-  const imported = posts.filter((p) => p.origin === 'imported' && p.isSharedToFeed !== false && !archived.has(p.id));
+  const imported = posts.filter((p) => isOnInstagram(p) && p.isSharedToFeed !== false && !archived.has(p.id));
   return importedInOriginalOrder(imported, variant.originalImportedOrder);
 }
 
@@ -43,7 +67,7 @@ export function importedGridOrder(posts: Post[], variant: GridVariant): Post[] {
  * after them. Pins, archive and planned posts are untouched.
  */
 export function correctImportedOrder(posts: Post[], variant: GridVariant, arranged: string[]): GridVariant {
-  const imported = posts.filter((p) => p.origin === 'imported');
+  const imported = posts.filter(isOnInstagram);
   const ids = new Set(imported.map((p) => p.id));
   const head = arranged.filter((id) => ids.has(id));
   const seen = new Set(head);
@@ -68,7 +92,7 @@ export function orderProfileGrid(posts: Post[], variant: GridVariant): Post[] {
   const visible = posts.filter(
     (p) =>
       !archived.has(p.id) &&
-      (p.origin === 'imported' ? p.isSharedToFeed !== false : isVisiblePlanned(p)),
+      (isOnInstagram(p) ? p.isSharedToFeed !== false : isVisiblePlanned(p)),
   );
 
   const byId = new Map(visible.map((p) => [p.id, p]));
@@ -80,13 +104,13 @@ export function orderProfileGrid(posts: Post[], variant: GridVariant): Post[] {
   const rest = visible.filter((p) => !pinnedIds.has(p.id));
 
   const unscheduled = inManualOrder(
-    rest.filter((p) => p.origin === 'planned' && !p.scheduledAt),
+    rest.filter((p) => p.origin === 'planned' && !p.scheduledAt && !isOnInstagram(p)),
     variant.unscheduledOrder,
   );
   const scheduled = rest
-    .filter((p) => p.origin === 'planned' && p.scheduledAt)
-    .sort((a, b) => byTimeDesc(a.scheduledAt, b.scheduledAt));
-  const importedPosts = rest.filter((p) => p.origin === 'imported');
+    .filter((p) => p.origin === 'planned' && p.scheduledAt && !isOnInstagram(p))
+    .sort(scheduledNewestFirst);
+  const importedPosts = rest.filter(isOnInstagram);
   const imported = importedInOriginalOrder(importedPosts, variant.originalImportedOrder);
 
   const derived = [...unscheduled, ...scheduled, ...imported];
@@ -142,7 +166,7 @@ export function planReorder(posts: Post[], variant: GridVariant, arranged: strin
   const byId = new Map(posts.map((p) => [p.id, p]));
   const pinned = new Set(variant.pinnedPostIds);
   const ids = arranged.filter((id) => byId.has(id) && !pinned.has(id));
-  const isPlanned = (id: string) => byId.get(id)!.origin === 'planned';
+  const isPlanned = (id: string) => !isOnInstagram(byId.get(id)!);
   const isDated = (id: string) => !!byId.get(id)!.scheduledAt;
 
   const plannedArranged = ids.filter(isPlanned);
@@ -214,12 +238,12 @@ export function orderReelsTab(posts: Post[], variant: GridVariant): Post[] {
       (p) =>
         p.kind === 'reel' &&
         !archived.has(p.id) &&
-        (p.origin === 'imported' || isVisiblePlanned(p)),
+        (isOnInstagram(p) || isVisiblePlanned(p)),
     )
     .sort((a, b) => {
       // Planned reels come first, same as in the grid.
-      if (a.origin !== b.origin) return a.origin === 'planned' ? -1 : 1;
-      return byTimeDesc(a.scheduledAt ?? a.publishedAt, b.scheduledAt ?? b.publishedAt);
+      if (isOnInstagram(a) !== isOnInstagram(b)) return isOnInstagram(a) ? 1 : -1;
+      return byTimeDesc(a.publishedAt ?? a.scheduledAt, b.publishedAt ?? b.scheduledAt);
     });
 }
 

@@ -10,6 +10,8 @@ import { InstagramApi, MetaApiError, type IgProfile } from './instagram-api.js';
  */
 export class NoInstagramAccountError extends Error {}
 
+export const PAUSED_BY_DISCONNECT = 'Instagram was disconnected, so publishing is paused. Reconnect, then retry or reschedule.';
+
 /**
  * Instagram connection lifecycle (SPECS §8, §9): login, encrypted token storage, refresh,
  * revocation and disconnect. The token is bound to the connection ID as associated data, so a
@@ -85,7 +87,16 @@ export class ConnectionService {
       await this.markNeedsReconnect(c.id);
       return null;
     }
-    return { token: this.cipher.decrypt(c.encryptedToken, c.id), connectionId: c.id, igUserId: c.remoteAccountId };
+    let token: string;
+    try {
+      token = this.cipher.decrypt(c.encryptedToken, c.id);
+    } catch {
+      // Unreadable token (key removed or data corrupted): the user must sign in again.
+      this.logger.error(`Connection ${c.id}: stored token cannot be decrypted; reconnect needed`);
+      await this.markNeedsReconnect(c.id);
+      return null;
+    }
+    return { token, connectionId: c.id, igUserId: c.remoteAccountId };
   }
 
   /** Token rejected by Meta (expired or access removed): publishing stops until reconnect (§8). */
@@ -124,14 +135,31 @@ export class ConnectionService {
       where: { userId },
       data: { state: 'disconnected', encryptedToken: 'removed', tokenExpiresAt: null },
     });
+    await this.pauseScheduled([userId]);
+  }
+
+  /**
+   * Disconnect pauses future publishing explicitly (SPECS §9): scheduled posts become failed with
+   * a reason and keep their dates. Reconnecting does not resume them; the user retries or
+   * reschedules each one.
+   */
+  private async pauseScheduled(userIds: string[]) {
+    if (userIds.length === 0) return;
+    await this.prisma.post.updateMany({
+      where: { ownerId: { in: userIds }, origin: 'planned', status: 'scheduled' },
+      data: { status: 'failed', publishError: PAUSED_BY_DISCONNECT, revision: { increment: 1 } },
+    });
   }
 
   /** Meta deauthorize callback: the user removed the app (the ID is the app-scoped Meta user ID). */
   async deauthorizeRemote(metaUserId: string) {
+    const where = { OR: [{ metaUserId }, { remoteAccountId: metaUserId }] };
+    const affected = await this.prisma.instagramConnection.findMany({ where, select: { userId: true } });
     const r = await this.prisma.instagramConnection.updateMany({
-      where: { OR: [{ metaUserId }, { remoteAccountId: metaUserId }] },
+      where,
       data: { state: 'disconnected', encryptedToken: 'removed', tokenExpiresAt: null },
     });
+    await this.pauseScheduled([...new Set(affected.map((c) => c.userId))]);
     return r.count;
   }
 

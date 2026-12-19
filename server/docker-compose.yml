@@ -77,6 +77,8 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
+      # Publish-ready media are prepared from object storage.
+      storage: { condition: service_started }
 
 volumes:
   pgdata:

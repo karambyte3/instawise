@@ -56,19 +56,21 @@ export async function ensureDevFixtureUser(prisma: PrismaService, fixtureKey: st
     });
 
     const base = { ownerId: user.id, profileId: profile.id };
+    // Demo dates are relative to today so the publishing worker never sees them as overdue.
+    const inDays = (d: number) => new Date(Math.floor(Date.now() / 86_400_000 + d) * 86_400_000 + 17 * 3_600_000);
     const draft = await tx.post.create({
       data: { ...base, origin: 'planned', status: 'draft', kind: 'photo', mediaIds: [a1.id] },
     });
     await tx.post.create({
       data: {
         ...base, origin: 'planned', status: 'scheduled', kind: 'carousel', mediaIds: [a2.id, a3.id],
-        caption: 'Winter light', scheduledAt: new Date('2026-12-12T17:00:00Z'), timezone: 'Europe/Sofia',
+        caption: 'Winter light', scheduledAt: inDays(14), timezone: 'Europe/Sofia',
       },
     });
     await tx.post.create({
       data: {
         ...base, origin: 'planned', status: 'scheduled', kind: 'photo', mediaIds: [a4.id],
-        scheduledAt: new Date('2026-12-08T17:00:00Z'), timezone: 'Europe/Sofia',
+        scheduledAt: inDays(10), timezone: 'Europe/Sofia',
       },
     });
     await tx.post.create({

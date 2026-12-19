@@ -44,6 +44,29 @@ export function postContent(post: Post): PostContent {
   };
 }
 
+/** One run of the publishing pipeline (server PublishAttempt), newest first. */
+export interface PublishAttemptInfo {
+  id: string;
+  state: 'queued' | 'creating_container' | 'processing' | 'publishing' | 'succeeded' | 'failed' | 'needs_manual_resolution';
+  errorKind?: string;
+  lastError?: string;
+  attemptCount: number;
+  nextRetryAt?: string;
+  remoteMediaId?: string;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface AppNotification {
+  id: string;
+  event: string;
+  title: string;
+  message: string;
+  postId: string | null;
+  createdAt: string;
+  readAt: string | null;
+}
+
 export const plannerApi = {
   session: () => api<{ userId: string; csrfToken: string }>('/auth/session'),
   devLogin: (fixture: string) => api<{ userId: string; csrfToken: string }>('/auth/dev-login', { method: 'POST', json: { fixture } }),
@@ -75,6 +98,21 @@ export const plannerApi = {
   }) => api<GridVariant>('/grid/reorder', { method: 'PUT', json: body }),
   markPublished: (id: string, revision: number) =>
     api<Post>(`/posts/${id}/mark-published`, { method: 'POST', json: { revision } }),
+  publishNow: (id: string, revision: number, timezone: string) =>
+    api<Post>(`/posts/${id}/publish-now`, { method: 'POST', json: { revision, timezone } }),
+  retryPublish: (id: string, revision: number) => api<Post>(`/posts/${id}/retry`, { method: 'POST', json: { revision } }),
+  publishAttempts: (id: string) => api<PublishAttemptInfo[]>(`/posts/${id}/attempts`),
+  confirmMatch: (id: string, revision: number) => api<Post>(`/posts/${id}/match/confirm`, { method: 'POST', json: { revision } }),
+  rejectMatch: (id: string, revision: number) => api<Post>(`/posts/${id}/match/reject`, { method: 'POST', json: { revision } }),
+
+  notifications: () => api<{ unread: number; items: AppNotification[] }>('/notifications'),
+  markNotificationsRead: () => api<{ updated: number }>('/notifications/read', { method: 'POST', json: { all: true } }),
+  pushInfo: () => api<{ enabled: boolean; publicKey: string | null; subscriptions: number }>('/notifications/push'),
+  subscribePush: (sub: { endpoint: string; keys: { p256dh: string; auth: string }; userAgent?: string }) =>
+    api<{ ok: boolean }>('/notifications/push/subscriptions', { method: 'POST', json: sub }),
+  unsubscribePush: (endpoint: string) =>
+    api<{ removed: number }>('/notifications/push/subscriptions', { method: 'DELETE', json: { endpoint } }),
+
   replaceHighlights: (items: { id?: string; title: string; coverAssetId: string | null }[]) =>
     api<Highlight[]>('/highlights', { method: 'PUT', json: { items } }),
   updateProfileFields: (fields: { category?: string; links?: Profile['links'] }) =>

@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 're
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PostView } from '@/components/post/PostView';
+import { PublishStatus } from '@/components/post/PublishStatus';
 import { PostActionsSheet } from '@/components/profile/PostActionsSheet';
 import { usePlannerStore } from '@/store/plannerStore';
 import { AppText } from '@/theme/AppText';
@@ -32,7 +33,7 @@ export default function PostScreen() {
             <Ionicons name="chevron-back" size={28} color={colors.icon} />
           </Pressable>
           <AppText variant="title3">{post?.origin === 'planned' ? 'Planned post' : 'Post'}</AppText>
-          {post?.origin === 'planned' && post.status !== 'removed' ? (
+          {post?.origin === 'planned' && post.status !== 'removed' && post.status !== 'publishing' && post.status !== 'published' ? (
             <Pressable
               accessibilityRole="button"
               onPress={() => router.push({ pathname: '/post/edit', params: { id: post.id } })}
@@ -54,7 +55,10 @@ export default function PostScreen() {
         ) : null}
         <ScrollView>
           {post ? (
-            <PostView post={post} assets={assets} profile={profile} width={width} />
+            <>
+              <PublishStatus post={post} />
+              <PostView post={post} assets={assets} profile={profile} width={width} />
+            </>
           ) : (
             <AppText style={styles.missing}>This post no longer exists.</AppText>
           )}

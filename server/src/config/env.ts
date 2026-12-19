@@ -48,6 +48,27 @@ const EnvSchema = z
     INSTAGRAM_GRAPH_BASE: z.string().url().default('https://graph.facebook.com'),
     /** Maximum media items imported per sync (pagination stops there). */
     INSTAGRAM_IMPORT_LIMIT: z.coerce.number().int().min(1).max(10000).default(500),
+    // Publishing worker (SPECS §12). Defaults suit production; tests shorten them.
+    /** How often the worker looks for due posts and stalled attempts in PostgreSQL. */
+    PUBLISH_SWEEP_MS: z.coerce.number().int().min(100).max(600_000).default(5_000),
+    /** A worker owns an attempt this long; if it dies, another worker resumes after it. */
+    PUBLISH_LEASE_MS: z.coerce.number().int().min(500).max(3_600_000).default(10 * 60_000),
+    /** First wait between container status checks (doubles, capped at 60 s). */
+    PUBLISH_POLL_BASE_MS: z.coerce.number().int().min(10).max(60_000).default(5_000),
+    /** Give up waiting for Meta to process a container after this long. */
+    PUBLISH_POLL_MAX_MS: z.coerce.number().int().min(100).max(3_600_000).default(15 * 60_000),
+    /** First wait before retrying a transient failure (doubles each time). */
+    PUBLISH_RETRY_BASE_MS: z.coerce.number().int().min(10).max(3_600_000).default(60_000),
+    PUBLISH_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
+    /** A scheduled post not published this long after its time raises an overdue alert. */
+    PUBLISH_OVERDUE_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(10 * 60_000),
+    /** Lifetime of the presigned URLs Meta downloads the media from (must cover processing). */
+    PUBLISH_MEDIA_URL_TTL_SEC: z.coerce.number().int().min(300).max(7 * 86400).default(6 * 3600),
+    // Web Push (optional, SPECS §7). Generate once with `npx web-push generate-vapid-keys`.
+    VAPID_PUBLIC_KEY: z.string().min(20).optional(),
+    VAPID_PRIVATE_KEY: z.string().min(20).optional(),
+    /** mailto: or https: contact for push services. */
+    VAPID_SUBJECT: z.string().regex(/^(mailto:|https:)/).optional(),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && env.DEV_LOGIN_ENABLED) {
@@ -68,6 +89,10 @@ const EnvSchema = z
       for (const key of ['INSTAGRAM_OAUTH_BASE', 'INSTAGRAM_GRAPH_BASE'] as const) {
         if (!env[key].startsWith('https://')) ctx.addIssue({ code: 'custom', path: [key], message: 'must be https in production' });
       }
+    }
+    const vapid = [env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY, env.VAPID_SUBJECT];
+    if (vapid.some(Boolean) && !vapid.every(Boolean)) {
+      ctx.addIssue({ code: 'custom', path: ['VAPID_PUBLIC_KEY'], message: 'set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT together' });
     }
     if (env.NODE_ENV === 'production' && !env.COOKIE_SECURE) {
       ctx.addIssue({ code: 'custom', path: ['COOKIE_SECURE'], message: 'secure cookies are required in production' });
@@ -108,6 +133,18 @@ export interface AppConfig {
     graphBase: string;
     importLimit: number;
   };
+  publishing: {
+    sweepMs: number;
+    leaseMs: number;
+    pollBaseMs: number;
+    pollMaxMs: number;
+    retryBaseMs: number;
+    maxAttempts: number;
+    overdueMs: number;
+    mediaUrlTtlSec: number;
+  };
+  /** Null when Web Push is not configured (in-app history still works). */
+  vapid: { publicKey: string; privateKey: string; subject: string } | null;
 }
 
 export class ConfigError extends Error {}
@@ -166,5 +203,19 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       graphBase: e.INSTAGRAM_GRAPH_BASE,
       importLimit: e.INSTAGRAM_IMPORT_LIMIT,
     },
+    publishing: {
+      sweepMs: e.PUBLISH_SWEEP_MS,
+      leaseMs: e.PUBLISH_LEASE_MS,
+      pollBaseMs: e.PUBLISH_POLL_BASE_MS,
+      pollMaxMs: e.PUBLISH_POLL_MAX_MS,
+      retryBaseMs: e.PUBLISH_RETRY_BASE_MS,
+      maxAttempts: e.PUBLISH_MAX_ATTEMPTS,
+      overdueMs: e.PUBLISH_OVERDUE_MS,
+      mediaUrlTtlSec: e.PUBLISH_MEDIA_URL_TTL_SEC,
+    },
+    vapid:
+      e.VAPID_PUBLIC_KEY && e.VAPID_PRIVATE_KEY && e.VAPID_SUBJECT
+        ? { publicKey: e.VAPID_PUBLIC_KEY, privateKey: e.VAPID_PRIVATE_KEY, subject: e.VAPID_SUBJECT }
+        : null,
   };
 }

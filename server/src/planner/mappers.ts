@@ -66,6 +66,8 @@ export function toApiPost(p: Post) {
     feedCrop: opt(p.feedCrop) as unknown,
     gridCrop: opt(p.gridCrop) as unknown,
     matchState: p.matchState,
+    matchCandidateId: opt(p.matchCandidateId),
+    publishError: opt(p.publishError),
     revision: p.revision,
     createdAt: iso(p.createdAt),
     updatedAt: iso(p.updatedAt),

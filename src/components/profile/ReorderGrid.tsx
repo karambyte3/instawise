@@ -4,7 +4,7 @@ import { Animated, PanResponder, Platform, Pressable, StyleSheet, View, type Ges
 
 import { CroppedImage } from '@/components/media/CroppedImage';
 import { gridThumbnailRect } from '@/domain/crop';
-import { thumbnailAssetId } from '@/domain/grid';
+import { isOnInstagram, thumbnailAssetId } from '@/domain/grid';
 import type { MediaAsset, Post } from '@/domain/types';
 import { stillSource } from '@/media/resolveSource';
 import { AppText } from '@/theme/AppText';
@@ -225,7 +225,7 @@ export function ReorderGrid({ pinned, items, assets, width, lockedIds, onMove, o
                 <View pointerEvents="none" style={[styles.badge, { backgroundColor: colors.overlayScrim }]}>
                   <MaterialCommunityIcons name="lock-outline" size={12} color={colors.onMedia} />
                 </View>
-              ) : post.origin === 'imported' ? (
+              ) : isOnInstagram(post) ? (
                 <View pointerEvents="none" style={[styles.badge, { backgroundColor: colors.overlayScrim }]}>
                   <AppText variant="caption1" style={{ color: colors.onMedia }}>
                     Published

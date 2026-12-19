@@ -3,6 +3,7 @@ import { ConflictException, Injectable, NotFoundException, UnprocessableEntityEx
 import { Prisma } from '../generated/prisma/client.js';
 import { MediaService } from '../media/media.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { PublishQueue } from '../publishing/publish-queue.js';
 import { toApiHighlight, toApiPost, toApiProfile, toApiVariant } from './mappers.js';
 import type {
   GridInput,
@@ -33,7 +34,13 @@ export class PlannerService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly media: MediaService,
+    private readonly queue: PublishQueue,
   ) {}
+
+  /** Best-effort wake-up for the worker; the database sweep picks the post up anyway. */
+  private kick(post: { id: string; revision: number; status: string }) {
+    if (post.status === 'scheduled') void this.queue.kickPost(post.id, post.revision);
+  }
 
   async snapshot(ownerId: string) {
     const profile = await this.prisma.profile.findFirst({
@@ -71,6 +78,9 @@ export class PlannerService {
       await this.updateVariant(tx, ownerId, profile.id, (v) => ({
         unscheduledOrder: post.status === 'draft' ? [post.id, ...v.unscheduledOrder] : v.unscheduledOrder,
       }));
+      return post;
+    }).then((post) => {
+      this.kick(post);
       return toApiPost(post);
     });
   }
@@ -88,6 +98,9 @@ export class PlannerService {
               : [post.id, ...v.unscheduledOrder]
             : v.unscheduledOrder.filter((x) => x !== post.id),
       }));
+      return post;
+    }).then((post) => {
+      this.kick(post);
       return toApiPost(post);
     });
   }
@@ -122,14 +135,128 @@ export class PlannerService {
 
   /**
    * Manual completion (SPECS §8): the post was published outside the app. Any pending job is
-   * cancelled by the status change (the worker skips non-scheduled posts, Phase 4).
+   * cancelled by the status change (the worker only claims scheduled posts).
    */
   async markPublished(ownerId: string, id: string, revision: number) {
     return this.prisma.$transaction(async (tx) => {
-      const post = await this.guardedUpdate(tx, ownerId, id, revision, { status: 'published', publishedAt: new Date() });
+      const post = await this.guardedUpdate(tx, ownerId, id, revision, {
+        status: 'published',
+        publishedAt: new Date(),
+        publishError: null,
+        matchState: 'none',
+        matchCandidateId: null,
+      });
       await this.updateVariant(tx, ownerId, post.profileId, (v) => ({
         unscheduledOrder: v.unscheduledOrder.filter((x) => x !== post.id),
       }));
+      return toApiPost(post);
+    });
+  }
+
+  // ---- Publishing (SPECS §7, §12) --------------------------------------------------------
+
+  /**
+   * "Publish now" (the client asks for confirmation first): the post's date becomes now, so the
+   * grid and calendar show it where it will appear, and the worker picks it up at once.
+   */
+  async publishNow(ownerId: string, id: string, revision: number, timezone: string) {
+    const current = await this.prisma.post.findFirst({ where: { id, ownerId, origin: 'planned' } });
+    if (!current) throw new NotFoundException();
+    await this.validateContent(ownerId, {
+      mediaIds: current.mediaIds,
+      coverAssetId: current.coverAssetId,
+      caption: current.caption,
+      hashtags: current.hashtags,
+      feedCrop: current.feedCrop as PostContent['feedCrop'],
+      schedule: { at: new Date().toISOString(), timezone: current.timezone ?? timezone },
+    });
+    const post = await this.prisma.$transaction(async (tx) => {
+      const p = await this.guardedUpdate(tx, ownerId, id, revision, {
+        status: 'scheduled',
+        scheduledAt: new Date(),
+        timezone: current.timezone ?? timezone,
+        publishError: null,
+        overdueNotifiedAt: null,
+      });
+      await this.updateVariant(tx, ownerId, p.profileId, (v) => ({ unscheduledOrder: v.unscheduledOrder.filter((x) => x !== p.id) }));
+      return p;
+    });
+    this.kick(post);
+    return toApiPost(post);
+  }
+
+  /**
+   * Retry after a failure (SPECS §7): back to scheduled with the same date; a past date means
+   * "as soon as possible". If the last attempt ended unverified, the worker checks Instagram
+   * before publishing anything (§12 step 5).
+   */
+  async retry(ownerId: string, id: string, revision: number) {
+    const post = await this.prisma.$transaction(async (tx) =>
+      this.guardedUpdate(tx, ownerId, id, revision, { status: 'scheduled', publishError: null, overdueNotifiedAt: null }, ['failed']),
+    );
+    this.kick(post);
+    return toApiPost(post);
+  }
+
+  /** Publishing history of one post (newest first), for the post screen. */
+  async attempts(ownerId: string, id: string) {
+    const post = await this.prisma.post.findFirst({ where: { id, ownerId }, select: { id: true } });
+    if (!post) throw new NotFoundException();
+    const rows = await this.prisma.publishAttempt.findMany({ where: { postId: id, ownerId }, orderBy: { createdAt: 'desc' }, take: 20 });
+    return rows.map((a) => ({
+      id: a.id,
+      state: a.state,
+      errorKind: a.errorKind ?? undefined,
+      lastError: a.lastError ?? undefined,
+      attemptCount: a.attemptCount,
+      nextRetryAt: a.nextRetryAt?.toISOString(),
+      remoteMediaId: a.remoteMediaId ?? undefined,
+      createdAt: a.createdAt.toISOString(),
+      completedAt: a.completedAt?.toISOString(),
+    }));
+  }
+
+  /**
+   * The user confirms that the suggested imported post is this planned post (SPECS §8): the
+   * planned post takes over its remote ID and becomes published; the duplicate cell disappears.
+   */
+  async confirmMatch(ownerId: string, id: string, revision: number) {
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.post.findFirst({ where: { id, ownerId, origin: 'planned', matchState: 'pending' } });
+      if (!current?.matchCandidateId) throw new ConflictException({ message: 'No match to confirm' });
+      const candidate = await tx.post.findFirst({ where: { id: current.matchCandidateId, ownerId, origin: 'imported' } });
+      if (!candidate?.remoteId) throw new ConflictException({ message: 'The suggested post no longer exists' });
+      await tx.post.delete({ where: { id: candidate.id } });
+      const post = await this.guardedUpdate(tx, ownerId, id, revision, {
+        status: 'published',
+        remoteId: candidate.remoteId,
+        publishedAt: candidate.publishedAt ?? new Date(),
+        matchState: 'confirmed',
+        matchCandidateId: null,
+        publishError: null,
+      });
+      await this.updateVariant(tx, ownerId, post.profileId, (v) => ({
+        unscheduledOrder: v.unscheduledOrder.filter((x) => x !== post.id),
+        // A pin on the imported duplicate moves to the planned post.
+        pinnedPostIds: v.pinnedPostIds.map((x) => (x === candidate.id ? post.id : x)).filter((x, i, all) => all.indexOf(x) === i),
+      }));
+      return toApiPost(post);
+    });
+  }
+
+  /** Not the same post: the imported post stays separate and is never suggested again. */
+  async rejectMatch(ownerId: string, id: string, revision: number) {
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.post.findFirst({ where: { id, ownerId, origin: 'planned', matchState: 'pending' } });
+      if (!current) throw new ConflictException({ message: 'No match to reject' });
+      const post = await this.guardedUpdate(tx, ownerId, id, revision, {
+        matchState: 'none',
+        matchCandidateId: null,
+        rejectedMatchIds: current.matchCandidateId ? [...current.rejectedMatchIds, current.matchCandidateId] : current.rejectedMatchIds,
+      });
+      return post;
+    }).then((post) => {
+      this.kick(post);
       return toApiPost(post);
     });
   }
@@ -264,6 +391,8 @@ export class PlannerService {
       scheduledAt: c.schedule ? new Date(c.schedule.at) : null,
       timezone: c.schedule?.timezone ?? null,
       status: c.schedule ? ('scheduled' as const) : ('draft' as const),
+      publishError: null,
+      overdueNotifiedAt: null,
       feedCrop: c.feedCrop ?? undefined,
       gridCrop: c.gridCrop ?? undefined,
     };

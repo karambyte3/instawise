@@ -68,6 +68,13 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: server/package-lock.json
+      - name: Install redis-server (Redis restart test)
+        # Binary only: policy-rc.d stops the package from starting a service on 6379 (the Redis service container uses it)
+        run: |
+          printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d > /dev/null
+          sudo chmod +x /usr/sbin/policy-rc.d
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends redis-server
+          sudo rm /usr/sbin/policy-rc.d
       - run: npm ci --no-audit --no-fund
       - run: npx prisma generate
       - name: Apply migrations

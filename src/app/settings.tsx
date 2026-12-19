@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router, type Href } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -10,7 +10,9 @@ import { Button } from '@/components/common/Button';
 import { confirmAction, notify } from '@/components/common/dialogs';
 import { isSimulated, resetImportedOrder, restoreOriginalOrder } from '@/domain/grid';
 import type { ProfileLink } from '@/domain/types';
+import { plannerApi } from '@/api/planner';
 import { useInstallState } from '@/pwa/install';
+import { currentPushEndpoint, disablePush, enablePush, pushSupport } from '@/pwa/push';
 import { usePlannerStore } from '@/store/plannerStore';
 import { AppText } from '@/theme/AppText';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -33,6 +35,7 @@ export default function SettingsScreen() {
   const syncInstagram = usePlannerStore((s) => s.syncInstagram);
   const disconnectInstagram = usePlannerStore((s) => s.disconnectInstagram);
   const [refreshing, setRefreshing] = useState(false);
+  const unread = usePlannerStore((s) => s.unreadNotifications);
 
   // Connected accounts re-import from Instagram; the demo account only reloads (SPECS §9).
   const doRefresh = async () => {
@@ -118,9 +121,8 @@ export default function SettingsScreen() {
           </Section>
 
           <Section title="NOTIFICATIONS">
-            <AppText color="textSubtle">
-              Publishing results will appear here once automatic publishing is switched on.
-            </AppText>
+            <LinkRow label={unread > 0 ? `Notifications (${unread} new)` : 'Notifications'} icon="notifications-outline" href="/notifications" />
+            <PushSetting />
           </Section>
 
           <Section title="STORAGE">
@@ -297,3 +299,93 @@ const styles = StyleSheet.create({
   linkEdit: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   linkTitle: { width: 90 },
 });
+
+/**
+ * Optional Web Push (SPECS §7): offered only when the server has push keys and the browser
+ * supports it; the permission prompt appears only after the user taps. The in-app history works
+ * either way, and publishing never depends on push.
+ */
+function PushSetting() {
+  const [state, setState] = useState<'loading' | 'off' | 'on' | 'server-off'>('loading');
+  const [publicKey, setPublicKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const support = pushSupport();
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const info = await plannerApi.pushInfo();
+        const endpoint = await currentPushEndpoint();
+        if (!alive) return;
+        setPublicKey(info.publicKey);
+        setState(!info.enabled ? 'server-off' : endpoint && info.subscriptions > 0 ? 'on' : 'off');
+      } catch {
+        if (alive) setState('server-off');
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (state === 'loading') return null;
+  if (state === 'server-off') {
+    return (
+      <AppText variant="footnote" color="textSubtle">
+        Results appear in Notifications above. Push notifications are not set up on this server.
+      </AppText>
+    );
+  }
+  if (support === 'needs-install') {
+    return (
+      <AppText variant="footnote" color="textSubtle">
+        To get push notifications on iPhone, add the app to your Home Screen first, then turn them on here.
+      </AppText>
+    );
+  }
+  if (support === 'unsupported') {
+    return (
+      <AppText variant="footnote" color="textSubtle">
+        This browser does not support push notifications. Results still appear in Notifications above.
+      </AppText>
+    );
+  }
+  if (support === 'denied') {
+    return (
+      <AppText variant="footnote" color="textSubtle">
+        Notifications are blocked for this site in your browser settings. Results still appear in Notifications above.
+      </AppText>
+    );
+  }
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      if (state === 'on') {
+        const endpoint = await disablePush();
+        if (endpoint) await plannerApi.unsubscribePush(endpoint);
+        setState('off');
+      } else {
+        const sub = publicKey ? await enablePush(publicKey) : null;
+        if (!sub) {
+          notify('Push notifications', 'Permission was not given. Results still appear in Notifications.');
+          return;
+        }
+        await plannerApi.subscribePush({ ...sub, userAgent: navigator.userAgent.slice(0, 300) });
+        setState('on');
+      }
+    } catch (e) {
+      notify('Push notifications', errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button label={state === 'on' ? 'Turn off push on this device' : 'Turn on push on this device'} busy={busy} onPress={toggle} />
+      <AppText variant="footnote" color="textSubtle">
+        Push tells you when a post is published or fails. Publishing runs on the server either way.
+      </AppText>
+    </>
+  );
+}
