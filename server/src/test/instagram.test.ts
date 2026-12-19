@@ -195,6 +195,7 @@ describe('Instagram login and import', () => {
     assert.equal(authorize.searchParams.get('scope'), null, 'permissions come from the configuration');
     assert.equal(authorize.searchParams.get('response_type'), 'code');
     assert.equal(authorize.searchParams.get('override_default_response_type'), 'true');
+    assert.equal(authorize.searchParams.get('prompt'), 'login', 'always offer the Instagram login option');
     assert.equal(authorize.searchParams.get('redirect_uri'), 'https://api.example.test/auth/instagram/callback');
     const stateCookie = cookieFrom(start, 'fp_oauth_state')!;
     const state = opts.tamperState ? 'forged' : authorize.searchParams.get('state')!;
