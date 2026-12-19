@@ -14,7 +14,7 @@ const EnvSchema = z
     REDIS_URL: z.string().url(),
     APP_ORIGIN: z.string().url(),
     COOKIE_SECURE: z.stringbool().default(true),
-    SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 90).default(720),
+    SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24 * 90).default(2160),
     TOKEN_ENCRYPTION_KEYS: z
       .string()
       .min(1)
