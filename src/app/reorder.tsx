@@ -92,7 +92,7 @@ function InstagramOrderScreen() {
         </View>
         <AppText variant="footnote" color="textSubtle" style={styles.hint}>
           Instagram does not share how you rearranged your profile, so posts are shown by date. Drag your published posts
-          into the same order as on your Instagram profile. Leave pinned posts out: pin them from the grid instead. New
+          into the same order as on your Instagram profile (on a touch screen, press and hold a post first). Leave pinned posts out: pin them from the grid instead. New
           posts will appear on top. This never changes Instagram.
         </AppText>
         <ScrollView scrollEnabled={Platform.OS !== 'web' ? !dragging : true}>
@@ -197,8 +197,8 @@ function PlanReorderScreen() {
           </Pressable>
         </View>
         <AppText variant="footnote" color="textSubtle" style={styles.hint}>
-          Press and hold a post, then drag it. Or select a post and use Move earlier / Move later. Changes are only a
-          preview of your plan and never change Instagram.
+          Drag a post to a new place (on a touch screen, press and hold it first). Or select a post and use Move
+          earlier / Move later. Changes are only a preview of your plan and never change Instagram.
         </AppText>
         <ScrollView scrollEnabled={Platform.OS !== 'web' ? !dragging : true}>
           <ReorderGrid
