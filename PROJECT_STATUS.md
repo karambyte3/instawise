@@ -277,3 +277,15 @@ Built on Phase 1–3 (branch of PR 3). Tested against a fake Meta Graph API that
 - Web Push on an installed iOS PWA must be tested on a real iPhone (SPECS §7).
 - Videos are not transcoded; Instagram's own checks decide (the error is shown).
 - Deleting a post on Instagram is not yet reflected on re-sync (Phase 2 leftover).
+
+## 12. Instagram grid order and easier reordering (19 Dec 2026)
+
+### 12.1 Findings
+- Re-checked on Stefan's account (Graph API v27.0, Graph API Explorer, read only): `GET /{ig-user-id}/media` returns posts strictly newest first by `timestamp`. The profile grid rearrangement Instagram added in June 2026 is not exposed; unknown fields such as `position` or `is_pinned` are ignored. The app cannot pick up the rearranged order automatically, so the SPECS §4 fallback ("Match Instagram order", once by hand) stays.
+
+### 12.2 What changed
+- Reorder grid (both "Reorder grid" and "Match Instagram order"), web: with a mouse or pen a post can be dragged straight away (no long press); touch keeps press and hold so the page still scrolls. Holding a dragged post near the top or bottom edge scrolls the page, so a post can be moved from the last row to the first. Positions are measured against the grid on screen, so scrolling during a drag keeps the drop target right. A click after a drag no longer toggles the selection.
+
+### 12.3 Tests run
+- `npm run typecheck`, `npm test` (38/38).
+- Browser (Chromium, local API with dev login, 21 imported posts): mouse drag without hold, drag from the last post to the first with auto-scroll (1280×700), click selects, Done saves and the order survives a reload; touch press-and-hold drag on a 390×844 touch viewport; `e2e/phase3.cjs` (plan reorder with date swap) still passes.

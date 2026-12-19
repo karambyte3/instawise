@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Animated, PanResponder, Platform, Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 
 import { CroppedImage } from '@/components/media/CroppedImage';
@@ -33,7 +33,8 @@ const move = <T,>(list: T[], from: number, to: number) => {
 };
 
 /**
- * Reorder mode grid (SPECS §4): press and hold a post, then drag it to a new place. Keyboard
+ * Reorder mode grid (SPECS §4): press and hold a post, then drag it to a new place (with a mouse,
+ * just drag it). Near the top or bottom edge the page scrolls while dragging. Keyboard
  * and screen-reader alternative: select a post, then "Move earlier" / "Move later" (also offered
  * as accessibility actions on each cell).
  */
@@ -107,49 +108,182 @@ export function ReorderGrid({ pinned, items, assets, width, lockedIds, onMove, o
   }
 
   /**
-   * Web: follow the pointer with DOM events. The web responder system ends a gesture on
-   * scroll or selection events, which a drag in a scrolling page triggers.
+   * Web drag. Follows the pointer with DOM events (the web responder system ends a gesture on
+   * scroll or selection events, which a drag in a scrolling page triggers). Positions are
+   * measured against the grid's on-screen rectangle, so the page can scroll during a drag:
+   * holding a post near the top or bottom edge scrolls the page (auto-scroll).
    */
-  const followPointer = (e: GestureResponderEvent) => {
-    const startX = e.nativeEvent.pageX;
-    const startY = e.nativeEvent.pageY;
-    const listeners: [string, EventListener][] = [];
-    const on = (type: string, fn: EventListener, options?: AddEventListenerOptions) => {
-      window.addEventListener(type, fn, options);
-      listeners.push([type, fn]);
-    };
-    const stop = () => {
-      listeners.forEach(([type, fn]) => window.removeEventListener(type, fn));
-      finish();
-    };
-    // Touch: touch events, so the page does not scroll while dragging (non-passive).
-    on('touchmove', ((ev: TouchEvent) => {
-      ev.preventDefault();
-      const t = ev.touches[0];
-      if (t) dragTo(t.pageX - startX, t.pageY - startY);
-    }) as EventListener, { passive: false });
-    on('touchend', stop);
-    on('touchcancel', stop);
-    // Mouse and pen.
-    on('pointermove', ((ev: PointerEvent) => {
-      if (ev.pointerType !== 'touch') dragTo(ev.pageX - startX, ev.pageY - startY);
-    }) as EventListener);
-    on('pointerup', ((ev: PointerEvent) => {
-      if (ev.pointerType !== 'touch') stop();
-    }) as EventListener);
-    // Browsers start a native image drag otherwise, which cancels the pointer.
-    on('dragstart', (ev) => ev.preventDefault());
+  const gridRef = useRef<ComponentRef<typeof View>>(null);
+  const web = useRef<{ grabX: number; grabY: number; clientX: number; clientY: number; frame: number | null } | null>(null);
+  const suppressPress = useRef(false);
+
+  const gridElement = () => gridRef.current as unknown as HTMLElement | null;
+
+  /** Nearest scrolling ancestor of the grid, or the page itself. */
+  const scroller = (): HTMLElement => {
+    let el = gridElement()?.parentElement ?? null;
+    while (el) {
+      const { overflowY } = window.getComputedStyle(el);
+      if ((overflowY === 'auto' || overflowY === 'scroll') && el.scrollHeight > el.clientHeight) return el;
+      el = el.parentElement;
+    }
+    return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
   };
 
-  const pickUp = (post: Post, index: number, e: GestureResponderEvent) => {
-    if (lockedIds.has(post.id)) return;
+  const updateWebDrag = () => {
+    const d = dragRef.current;
+    const w = web.current;
+    const el = gridElement();
+    if (!d || !w || !el) return;
+    const rect = el.getBoundingClientRect();
+    const x = w.clientX - rect.left - w.grabX;
+    const y = w.clientY - rect.top - w.grabY;
+    const start = origin(d.from);
+    pan.setValue({ x: x - start.x, y: y - start.y });
+    const { cellWidth: cw, cellHeight: ch } = metrics.current;
+    const hover = indexAt(x + cw / 2, y + ch / 2);
+    if (hover !== d.hover) {
+      const next = { ...d, hover };
+      dragRef.current = next;
+      setDrag(next);
+    }
+  };
+
+  const AUTO_SCROLL_EDGE = 72;
+  const AUTO_SCROLL_MAX_SPEED = 18;
+  const autoScroll = () => {
+    const w = web.current;
+    if (!w || !dragRef.current) return;
+    const box = scroller();
+    const isPage = box === document.scrollingElement || box === document.documentElement;
+    const top = isPage ? 0 : box.getBoundingClientRect().top;
+    const bottom = isPage ? window.innerHeight : box.getBoundingClientRect().bottom;
+    let delta = 0;
+    if (w.clientY < top + AUTO_SCROLL_EDGE) delta = -Math.ceil(((top + AUTO_SCROLL_EDGE - w.clientY) / AUTO_SCROLL_EDGE) * AUTO_SCROLL_MAX_SPEED);
+    else if (w.clientY > bottom - AUTO_SCROLL_EDGE) delta = Math.ceil(((w.clientY - (bottom - AUTO_SCROLL_EDGE)) / AUTO_SCROLL_EDGE) * AUTO_SCROLL_MAX_SPEED);
+    if (delta !== 0) {
+      const before = box.scrollTop;
+      box.scrollTop = before + Math.max(-AUTO_SCROLL_MAX_SPEED, Math.min(AUTO_SCROLL_MAX_SPEED, delta));
+      if (box.scrollTop !== before) updateWebDrag();
+    }
+    w.frame = window.requestAnimationFrame(autoScroll);
+  };
+
+  const startWebDrag = (post: Post, index: number, clientX: number, clientY: number) => {
+    const el = gridElement();
+    if (!el || lockedIds.has(post.id) || dragRef.current) return;
+    const rect = el.getBoundingClientRect();
+    const start = origin(index);
+    web.current = { grabX: clientX - rect.left - start.x, grabY: clientY - rect.top - start.y, clientX, clientY, frame: null };
     setSelected(post.id);
     const d = { id: post.id, from: index, hover: index };
     dragRef.current = d;
     setDrag(d);
     pan.setValue({ x: 0, y: 0 });
     onDragActive(true);
-    if (Platform.OS === 'web') followPointer(e);
+
+    const listeners: [string, EventListener][] = [];
+    const on = (type: string, fn: EventListener, options?: AddEventListenerOptions) => {
+      window.addEventListener(type, fn, options);
+      listeners.push([type, fn]);
+    };
+    const follow = (x: number, y: number) => {
+      if (!web.current) return;
+      web.current.clientX = x;
+      web.current.clientY = y;
+      updateWebDrag();
+    };
+    const stop = () => {
+      listeners.forEach(([type, fn]) => window.removeEventListener(type, fn));
+      if (web.current?.frame) window.cancelAnimationFrame(web.current.frame);
+      web.current = null;
+      suppressPress.current = true;
+      setTimeout(() => (suppressPress.current = false), 0);
+      finish();
+    };
+    // Touch: touch events, so the page does not scroll while dragging (non-passive).
+    on('touchmove', ((ev: TouchEvent) => {
+      ev.preventDefault();
+      const t = ev.touches[0];
+      if (t) follow(t.clientX, t.clientY);
+    }) as EventListener, { passive: false });
+    on('touchend', stop);
+    on('touchcancel', stop);
+    // Mouse and pen.
+    on('pointermove', ((ev: PointerEvent) => {
+      if (ev.pointerType !== 'touch') follow(ev.clientX, ev.clientY);
+    }) as EventListener);
+    on('pointerup', ((ev: PointerEvent) => {
+      if (ev.pointerType !== 'touch') stop();
+    }) as EventListener);
+    // Browsers start a native image drag otherwise, which cancels the pointer.
+    on('dragstart', (ev) => ev.preventDefault());
+    web.current.frame = window.requestAnimationFrame(autoScroll);
+  };
+
+  /**
+   * Web mouse and pen: dragging starts as soon as the pointer moves with the button held, no
+   * long press needed (touch keeps press-and-hold so the page can still scroll).
+   */
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const el = gridElement();
+    if (!el) return;
+    const DRAG_THRESHOLD = 6;
+    let pending: { index: number; x: number; y: number } | null = null;
+    const onDown = (ev: PointerEvent) => {
+      if (ev.pointerType === 'touch' || ev.button !== 0 || dragRef.current) return;
+      const rect = el.getBoundingClientRect();
+      const { cellWidth: cw, cellHeight: ch } = metrics.current;
+      const x = ev.clientX - rect.left;
+      const y = ev.clientY - rect.top;
+      const col = Math.floor(x / (cw + grid.gap));
+      const row = Math.floor(y / (ch + grid.gap));
+      const index = row * grid.columns + col;
+      if (col < 0 || col >= grid.columns || row < 0 || index >= itemsRef.current.length) return;
+      pending = { index, x: ev.clientX, y: ev.clientY };
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (!pending || ev.pointerType === 'touch') return;
+      if (Math.hypot(ev.clientX - pending.x, ev.clientY - pending.y) < DRAG_THRESHOLD) return;
+      const { index, x, y } = pending;
+      pending = null;
+      const post = itemsRef.current[index];
+      if (!post) return;
+      startWebDrag(post, index, x, y);
+      if (web.current) {
+        web.current.clientX = ev.clientX;
+        web.current.clientY = ev.clientY;
+        updateWebDrag();
+      }
+    };
+    const onUp = () => {
+      pending = null;
+    };
+    el.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      el.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const pickUp = (post: Post, index: number, e: GestureResponderEvent) => {
+    if (lockedIds.has(post.id)) return;
+    if (Platform.OS === 'web') {
+      const { pageX, pageY } = e.nativeEvent;
+      startWebDrag(post, index, pageX - window.scrollX, pageY - window.scrollY);
+      return;
+    }
+    setSelected(post.id);
+    const d = { id: post.id, from: index, hover: index };
+    dragRef.current = d;
+    setDrag(d);
+    pan.setValue({ x: 0, y: 0 });
+    onDragActive(true);
   };
 
   const shown = drag ? move(items, drag.from, drag.hover) : items;
@@ -194,6 +328,7 @@ export function ReorderGrid({ pinned, items, assets, width, lockedIds, onMove, o
       ) : null}
 
       <View
+        ref={gridRef}
         style={[styles.grid, { gap: grid.gap }, drag && styles.noTouchScroll]}
         {...(Platform.OS === 'web' ? {} : responder.panHandlers)}
       >
@@ -204,7 +339,10 @@ export function ReorderGrid({ pinned, items, assets, width, lockedIds, onMove, o
           return (
             <Pressable
               key={post.id}
-              onPress={() => setSelected(isSelected ? null : post.id)}
+              onPress={() => {
+                if (suppressPress.current) return;
+                setSelected(isSelected ? null : post.id);
+              }}
               onLongPress={(e) => pickUp(post, items.findIndex((p) => p.id === post.id), e)}
               delayLongPress={250}
               accessibilityRole="button"

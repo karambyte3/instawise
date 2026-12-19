@@ -71,7 +71,7 @@ JPEG only, aspect 4:5–1.91:1 (3:4 not accepted), carousels ≤ 10 items and no
 - [x] Login with the tester account through the Unified login configuration; scopes granted; token expiry as configured.
 - [ ] `assigned_instagram_accounts` returns the account (system-user configuration).
 - [x] `biography`, `website` accepted on the IG user.
-- [x] API media order equals the real profile order: **no**. The API returns newest first by `timestamp`; Instagram's manual grid rearrangement is not exposed. Stefan's profile shows the six newest posts as 3,2,5,1,6,4 (API positions), no pins. Fix: one-time "Match Instagram order" (SPECS §4 fallback).
+- [x] API media order equals the real profile order: **no**. The API returns newest first by `timestamp`; Instagram's manual grid rearrangement is not exposed. Stefan's profile shows the six newest posts as 3,2,5,1,6,4 (API positions), no pins. Fix: one-time "Match Instagram order" (SPECS §4 fallback). Re-checked 19 Dec 2026 on v27.0 with the raw response (Graph API Explorer): still strictly newest first after Instagram's June 2026 grid rearrangement feature; no position or pinned field.
 - [x] `media_product_type` / `is_shared_to_feed` present; Reel covers; carousel children (counts OK; visual check pending).
 - [ ] Tagged media available or not.
 - [ ] Remove the app in Business Settings > Connected apps → 190 and deauthorize callback.
